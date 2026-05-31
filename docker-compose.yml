@@ -1,0 +1,31 @@
+version: '3.8'
+
+services:
+  trading-engine:
+    build: .
+    container_name: tradotx_core_engine
+    volumes:
+      - shared-data:/app
+    command: python -c "import time, main; [time.sleep(1800) or main.execute_live_scanner() for _ in iter(int, 1)]"
+    restart: always
+
+  order-listener:
+    build: .
+    container_name: tradotx_listener
+    volumes:
+      - shared-data:/app
+    command: python listener.py
+    restart: always
+
+  dashboard:
+    build: .
+    container_name: tradotx_dashboard
+    volumes:
+      - shared-data:/app
+    ports:
+      - "8501:8501"
+    command: streamlit run dashboard.py --server.port=8501 --server.address=0.0.0.0
+    restart: always
+
+volumes:
+  shared-data:
