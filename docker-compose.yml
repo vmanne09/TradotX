@@ -1,31 +1,36 @@
-version: '3.8'
-
 services:
   trading-engine:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile
     container_name: tradotx_core_engine
     volumes:
-      - shared-data:/app
-    command: python -c "import time, main; [time.sleep(1800) or main.execute_live_scanner() for _ in iter(int, 1)]"
+      - .:/app
+      - /.venv/
+    env_file: .env
+    command: python main.py
     restart: always
 
   order-listener:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile
     container_name: tradotx_listener
     volumes:
-      - shared-data:/app
+      - .:/app
+      - /.venv/
     command: python listener.py
     restart: always
 
   dashboard:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile
     container_name: tradotx_dashboard
     volumes:
-      - shared-data:/app
+      - .:/app
+      - /.venv/
     ports:
       - "8501:8501"
-    command: streamlit run dashboard.py --server.port=8501 --server.address=0.0.0.0
+    command: ["python", "-m", "streamlit", "run", "dashboard.py", "--server.port=8501", "--server.address=0.0.0.0", "--server.fileWatcherType=poll"]
     restart: always
-
-volumes:
-  shared-data:
