@@ -31,6 +31,7 @@ services:
       - .:/app
       - /.venv/
     ports:
-      - "8501:8501"
+      # FIXED: Explicitly binds to 0.0.0.0 on the host machine to route incoming Wi-Fi traffic
+      - "0.0.0.0:8501:8501"
     command: ["python", "-m", "streamlit", "run", "dashboard.py", "--server.port=8501", "--server.address=0.0.0.0", "--server.fileWatcherType=poll"]
     restart: always
