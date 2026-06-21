@@ -5,22 +5,21 @@ from datetime import datetime
 
 import pandas as pd
 
+import broker
 import config
 import database
 import engine
 import indicators
-from alpaca.data.enums import DataFeed
 from alpaca.data.historical import StockHistoricalDataClient
-from alpaca.data.requests import StockBarsRequest, StockLatestTradeRequest
+from alpaca.data.requests import StockBarsRequest
 from alpaca.data.timeframe import TimeFrame
-from alpaca.trading.client import TradingClient
 
 # 1. System Authority Ingestion Matrix
 ALPACA_API_KEY = config.API_KEY
 ALPACA_SECRET_KEY = config.SECRET_KEY
 
-trading_client = TradingClient(ALPACA_API_KEY, ALPACA_SECRET_KEY, paper=True)
-data_client = StockHistoricalDataClient(ALPACA_API_KEY, ALPACA_SECRET_KEY)
+trading_broker = broker.create_broker(ALPACA_API_KEY, ALPACA_SECRET_KEY)
+data_client = StockHistoricalDataClient(config.DATA_API_KEY, config.DATA_SECRET_KEY)
 
 TARGET_WATCHLIST = [
     "AAPL", "MSFT", "NVDA", "AMD", "AVGO", "INTC", "QCOM", "CSCO", "ORCL", "IBM",
@@ -43,6 +42,20 @@ def log_bot_activity(message_text):
         conn.close()
     print(f"[Dashboard Sync Log] {safe_text}")
 
+
+def get_open_position_qty_map():
+    qty_map = {}
+    try:
+        positions = trading_broker.get_all_positions()
+        for pos in positions:
+            symbol = str(getattr(pos, 'symbol', '')).upper()
+            qty = abs(float(getattr(pos, 'qty', 0) or 0))
+            if symbol and qty > 0:
+                qty_map[symbol] = qty
+    except Exception as exc:
+        log_bot_activity(f"⚠️ Could not refresh open positions snapshot: {exc}")
+    return qty_map
+
 def run_trading_strategy_cycle():
     timestamp_now = datetime.now().strftime('%H:%M:%S')
     log_bot_activity(f"🔄 Strategy Evaluation Pulse Started across {len(TARGET_WATCHLIST)} target tickers.")
@@ -50,6 +63,9 @@ def run_trading_strategy_cycle():
     conn = sqlite3.connect(DB_NAME, timeout=30)
     try:
         cur = conn.cursor()
+        open_position_qty_map = get_open_position_qty_map()
+        account_info = trading_broker.get_account()
+        market_clock = trading_broker.get_clock()
 
         lookback = datetime.now() - dt.timedelta(days=45)
 
@@ -79,34 +95,52 @@ def run_trading_strategy_cycle():
                 """, (symbol, current_price, timestamp_now))
                 conn.commit()
 
-                if not indicators.is_high_probability_setup(df):
+                held_qty = float(open_position_qty_map.get(symbol, 0.0) or 0.0)
+                if held_qty > 0:
+                    if indicators.is_exit_setup(df):
+                        if not engine.can_execute_order(account_info, market_clock):
+                            log_bot_activity(f"🛑 Exit signal detected for {symbol} but compliance blocked execution at ${current_price:,.2f}.")
+                            continue
+
+                        if not config.ENABLE_LIVE_TRADING:
+                            log_bot_activity(f"🧪 Paper-safe mode active. Exit signal queued for {symbol}, but live order routing is disabled.")
+                            continue
+
+                        exit_order = trading_broker.submit_exit_order(symbol, held_qty)
+                        open_position_qty_map[symbol] = 0.0
+                        log_bot_activity(
+                            f"✅ EXIT TRIGGERED: {symbol} sold {held_qty:g} shares at signal price ${current_price:,.2f} | order_id={getattr(exit_order, 'id', 'N/A')}"
+                        )
                     continue
 
-                account_info = trading_client.get_account()
-                market_clock = trading_client.get_clock()
+                if not indicators.is_high_probability_setup(df):
+                    continue
 
                 if not engine.can_execute_order(account_info, market_clock):
                     log_bot_activity(f"🛑 Compliance guard blocked {symbol} at ${current_price:,.2f} because the market is closed or the account is not eligible for trading.")
                     continue
 
-                order_request = engine.verify_commercial_compliance(symbol, current_price, atr, account_info, market_clock)
-                if order_request is None:
+                if not config.ENABLE_LIVE_TRADING:
+                    log_bot_activity(f"🧪 Paper-safe mode active. Entry setup detected for {symbol}, but live order routing is disabled.")
+                    continue
+
+                submitted_order = trading_broker.submit_entry_order(symbol, current_price, atr, account_info, market_clock)
+                if submitted_order is None:
                     log_bot_activity(f"🛑 Compliance guard blocked {symbol} at ${current_price:,.2f}.")
                     continue
 
-                submitted_order = trading_client.submit_order(order_request)
-                take_profit = getattr(order_request.take_profit, 'limit_price', None)
-                stop_loss = getattr(order_request.stop_loss, 'stop_price', None)
+                take_profit = getattr(submitted_order, 'take_profit', None)
+                stop_loss = getattr(submitted_order, 'stop_loss', None)
                 database.log_trade_execution(
                     submitted_order.id,
                     symbol,
-                    order_request.qty,
+                    submitted_order.qty,
                     current_price,
-                    take_profit,
-                    stop_loss,
+                    take_profit or current_price,
+                    stop_loss or current_price,
                 )
                 log_bot_activity(
-                    f"🎯 SETUP MATCHED: {symbol} at ${current_price:,.2f} | qty={order_request.qty} | tp=${take_profit:.2f} | sl=${stop_loss:.2f}"
+                    f"🎯 SETUP MATCHED: {symbol} at ${current_price:,.2f} | qty={submitted_order.qty} | tp=${float(take_profit or current_price):.2f} | sl=${float(stop_loss or current_price):.2f}"
                 )
 
             except Exception as e:

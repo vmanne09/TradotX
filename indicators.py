@@ -1,5 +1,7 @@
 import pandas as pd
 
+import config
+
 def calculate_technical_indicators(df: pd.DataFrame) -> pd.DataFrame:
     """Calculates RSI, Relative Volume, and Average True Range (ATR) with TradotX Core math parameters."""
     # 1. RSI Calculation Matrix
@@ -27,4 +29,12 @@ def is_high_probability_setup(df: pd.DataFrame) -> bool:
     if len(df) < 20:
         return False
     latest_row = df.iloc[-1]
-    return latest_row['rsi'] < 48.0 and latest_row['rvol'] > 1.1
+    return latest_row['rsi'] < config.ENTRY_RSI_MAX and latest_row['rvol'] > config.ENTRY_RVOL_MIN
+
+
+def is_exit_setup(df: pd.DataFrame) -> bool:
+    """Exit when momentum is overextended or participation fades after entry."""
+    if len(df) < 20:
+        return False
+    latest_row = df.iloc[-1]
+    return latest_row['rsi'] > config.EXIT_RSI_MIN or latest_row['rvol'] < config.EXIT_RVOL_MAX

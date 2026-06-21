@@ -1,5 +1,7 @@
 import math
 
+import config
+
 from alpaca.trading.requests import MarketOrderRequest, StopLossRequest, TakeProfitRequest
 from alpaca.trading.enums import OrderSide, TimeInForce, OrderClass
 
@@ -28,43 +30,62 @@ def can_execute_order(account_info, market_clock=None) -> bool:
     return True
 
 
-def verify_commercial_compliance(symbol: str, current_price: float, atr: float, account_info, market_clock=None) -> MarketOrderRequest:
+def calculate_order_plan(symbol: str, current_price: float, atr: float, account_info, market_clock=None):
     symbol_upper = symbol.upper()
 
     if not can_execute_order(account_info, market_clock):
         return None
 
-    # 1. INSIDER TRADING FILTER ENGINE
     if symbol_upper in BLACKLISTED_TICKERS:
         print(f"[TRADOTX COMPLIANCE] Defensively blocked execution on {symbol_upper} for safety.")
         return None
 
-    # 2. FINRA REGULATORY DAY TRADING LIMIT TRIPS
-    if float(account_info.equity) < 25000.00 and account_info.daytrade_count >= 3:
+    if float(account_info.equity) < 25000.00 and int(account_info.daytrade_count) >= 3:
         print(f"[TRADOTX COMPLIANCE] Blocked trade for {symbol_upper} to avoid Broker PDT suspension.")
         return None
 
-    # 3. BETA SAFETY BUDGET: limit each paper-trade entry to 10% of available cash
     available_cash = float(account_info.cash)
-    investment_budget = available_cash * 0.10
-    
-    if investment_budget < 50.00:
-        print("[RISK MANAGER] Balance pool too low to safely deploy a 50% leg.")
+    investment_budget = available_cash * config.ENTRY_BUDGET_FRACTION
+    if investment_budget < config.MIN_ENTRY_BUDGET_DOLLARS:
+        print(f"[RISK MANAGER] Balance pool too low to deploy a ${config.MIN_ENTRY_BUDGET_DOLLARS:,.2f} minimum entry budget.")
         return None
 
-    # 4. ATR-INSULATED NOISE CUSHIONS (2x ATR Stop-Loss / 10x ATR Profit Target)
-    stop_loss_price = current_price - (atr * 2.0)
-    take_profit_price = current_price + (atr * 10.0)
-    shares = max(1, math.floor(investment_budget / current_price))
+    atr_floor = max(float(atr or 0.0), current_price * config.MIN_ATR_PCT)
+    stop_loss_price = current_price - (atr_floor * config.STOP_LOSS_ATR_MULTIPLIER)
+    take_profit_price = current_price + (atr_floor * config.TAKE_PROFIT_ATR_MULTIPLIER)
 
-    # 5. ASSEMBLE SERVER BRACKET METRICS PACKET
+    capital_reference = float(getattr(account_info, "equity", config.BASE_CAPITAL) or config.BASE_CAPITAL)
+    if not config.COMPOUND_WITH_EQUITY:
+        capital_reference = config.BASE_CAPITAL
+    target_weekly_pnl = capital_reference * config.TARGET_WEEKLY_RETURN_PCT
+
+    expected_profit_per_share = max(0.01, take_profit_price - current_price)
+    shares_by_target = max(1, math.floor(target_weekly_pnl / expected_profit_per_share))
+    shares_by_budget = max(1, math.floor(investment_budget / current_price))
+    shares = max(1, min(shares_by_target, shares_by_budget))
+
+    return {
+        "symbol": symbol_upper,
+        "qty": round(shares, 4),
+        "take_profit": round(take_profit_price, 2),
+        "stop_loss": round(stop_loss_price, 2),
+        "target_weekly_pnl": round(target_weekly_pnl, 2),
+    }
+
+
+def verify_commercial_compliance(symbol: str, current_price: float, atr: float, account_info, market_clock=None) -> MarketOrderRequest:
+    plan = calculate_order_plan(symbol, current_price, atr, account_info, market_clock)
+    if plan is None:
+        return None
+
+    # Assemble bracket order packet for Alpaca.
     order_request = MarketOrderRequest(
-        symbol=symbol_upper,
-        qty=round(shares, 4),
+        symbol=plan["symbol"],
+        qty=plan["qty"],
         side=OrderSide.BUY,
         time_in_force=TimeInForce.DAY,
         order_class=OrderClass.BRACKET,
-        take_profit=TakeProfitRequest(limit_price=round(take_profit_price, 2)),
-        stop_loss=StopLossRequest(stop_price=round(stop_loss_price, 2))
+        take_profit=TakeProfitRequest(limit_price=plan["take_profit"]),
+        stop_loss=StopLossRequest(stop_price=plan["stop_loss"])
     )
     return order_request

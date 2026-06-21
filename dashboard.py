@@ -107,6 +107,79 @@ st.markdown("""
         max-height: 400px;
         overflow-y: auto;
     }
+
+    .performance-shell {
+        background: linear-gradient(180deg, #050607 0%, #0b0e14 100%);
+        border: 1px solid #1b1f29;
+        border-radius: 18px;
+        padding: 20px 22px 10px 22px;
+        margin-bottom: 16px;
+    }
+
+    .performance-kicker {
+        color: #9aa4b2;
+        font-size: 0.82rem;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        margin-bottom: 8px;
+    }
+
+    .performance-value {
+        font-size: 3rem;
+        font-weight: 800;
+        line-height: 1;
+        color: #f8fafc;
+        margin-bottom: 8px;
+    }
+
+    .performance-delta {
+        font-size: 1rem;
+        font-weight: 700;
+        margin-bottom: 4px;
+    }
+
+    .performance-subdelta {
+        color: #9aa4b2;
+        font-size: 0.92rem;
+        margin-bottom: 12px;
+    }
+
+    .performance-pill-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 4px;
+        margin-bottom: 2px;
+    }
+
+    .performance-pill {
+        border: 1px solid #1f2937;
+        background-color: #0f131b;
+        color: #d8dee9;
+        border-radius: 999px;
+        padding: 6px 12px;
+        font-size: 0.78rem;
+        font-weight: 700;
+        letter-spacing: 0.03em;
+    }
+
+    div[role="radiogroup"] {
+        gap: 0.35rem;
+    }
+
+    div[role="radiogroup"] label {
+        background-color: #0f131b !important;
+        border: 1px solid #1f2937 !important;
+        border-radius: 999px !important;
+        padding: 0.35rem 0.8rem !important;
+        min-height: auto !important;
+    }
+
+    div[role="radiogroup"] label p {
+        font-size: 0.78rem !important;
+        font-weight: 700 !important;
+        color: #d8dee9 !important;
+    }
     </style>
 """, unsafe_allow_html=True)
 
@@ -194,6 +267,174 @@ def get_live_asset_bars(symbol_query, base_price):
     prices = [base_price]
     for _ in range(29): prices.append(prices[-1] + np.random.normal(0.01, 0.2))
     return pd.DataFrame({'timestamp': dates, 'open': prices, 'high': [p + 0.15 for p in prices], 'low': [p - 0.15 for p in prices], 'close': [p + 0.02 for p in prices]})
+
+
+def build_closed_order_history(limit_round_trips=10):
+    if not is_live_connected or alpaca_client is None:
+        return pd.DataFrame(), "Live order history is unavailable while disconnected from Alpaca."
+
+    try:
+        closed_orders = alpaca_client.list_orders(status="closed", limit=500, direction="asc")
+    except Exception as history_err:
+        return pd.DataFrame(), f"Unable to load closed orders: {history_err}"
+
+    symbol_state = {}
+    closed_trades = []
+
+    for order in closed_orders:
+        symbol = str(getattr(order, "symbol", "") or "").upper()
+        side = str(getattr(order, "side", "") or "").lower()
+        filled_qty = float(getattr(order, "filled_qty", 0) or 0)
+        filled_price = float(getattr(order, "filled_avg_price", 0) or 0)
+        fill_time = getattr(order, "filled_at", None) or getattr(order, "updated_at", None) or getattr(order, "submitted_at", None)
+
+        if not symbol or side not in {"buy", "sell"}:
+            continue
+        if filled_qty <= 0 or filled_price <= 0:
+            continue
+
+        state = symbol_state.setdefault(symbol, {"qty": 0.0, "avg_entry": 0.0})
+
+        if side == "buy":
+            new_qty = state["qty"] + filled_qty
+            if new_qty > 0:
+                state["avg_entry"] = ((state["avg_entry"] * state["qty"]) + (filled_price * filled_qty)) / new_qty
+            state["qty"] = new_qty
+            continue
+
+        matched_qty = min(state["qty"], filled_qty)
+        if matched_qty <= 0:
+            continue
+
+        entry_price = state["avg_entry"]
+        realized_pnl = (filled_price - entry_price) * matched_qty
+        state["qty"] = max(0.0, state["qty"] - matched_qty)
+        if state["qty"] == 0:
+            state["avg_entry"] = 0.0
+
+        closed_trades.append({
+            "Closed At": pd.to_datetime(fill_time).strftime("%Y-%m-%d %H:%M:%S") if fill_time else "N/A",
+            "Symbol": symbol,
+            "Qty": int(round(matched_qty)),
+            "Entry Price": entry_price,
+            "Exit Price": filled_price,
+            "Realized P&L": realized_pnl,
+        })
+
+    if not closed_trades:
+        return pd.DataFrame(), None
+
+    history_df = pd.DataFrame(closed_trades).tail(limit_round_trips).iloc[::-1].copy()
+    history_df["Entry Price"] = history_df["Entry Price"].map(lambda x: f"${x:,.2f}")
+    history_df["Exit Price"] = history_df["Exit Price"].map(lambda x: f"${x:,.2f}")
+    history_df["Realized P&L"] = history_df["Realized P&L"].map(lambda x: f"${x:+,.2f}")
+    return history_df, None
+
+
+def build_order_flow_trend(limit_orders=1000):
+    if not is_live_connected or alpaca_client is None:
+        return pd.DataFrame(), pd.DataFrame(), "Order-flow trend is unavailable while disconnected from Alpaca."
+
+    try:
+        closed_orders = alpaca_client.list_orders(status="closed", limit=limit_orders, direction="asc")
+    except Exception as order_err:
+        return pd.DataFrame(), pd.DataFrame(), f"Unable to load closed orders for trend chart: {order_err}"
+
+    rows = []
+    for order in closed_orders:
+        side = str(getattr(order, "side", "") or "").lower()
+        if side not in {"buy", "sell"}:
+            continue
+
+        filled_qty = float(getattr(order, "filled_qty", 0) or 0)
+        filled_price = float(getattr(order, "filled_avg_price", 0) or 0)
+        fill_time = getattr(order, "filled_at", None) or getattr(order, "updated_at", None) or getattr(order, "submitted_at", None)
+
+        if filled_qty <= 0 or filled_price <= 0 or fill_time is None:
+            continue
+
+        notional = filled_qty * filled_price
+        rows.append({
+            "timestamp": pd.to_datetime(fill_time),
+            "symbol": str(getattr(order, "symbol", "") or "").upper(),
+            "side": side,
+            "qty": filled_qty,
+            "price": filled_price,
+            "notional": notional,
+            "buy_notional": notional if side == "buy" else 0.0,
+            "sell_notional": notional if side == "sell" else 0.0,
+            "signed_cashflow": notional if side == "sell" else -notional,
+        })
+
+    if not rows:
+        return pd.DataFrame(), pd.DataFrame(), None
+
+    orders_df = pd.DataFrame(rows).sort_values("timestamp").reset_index(drop=True)
+    orders_df["day"] = orders_df["timestamp"].dt.strftime("%Y-%m-%d")
+
+    trend_df = (
+        orders_df.groupby("day", as_index=False)
+        .agg(
+            buy_value=("buy_notional", "sum"),
+            sell_value=("sell_notional", "sum"),
+            net_cashflow=("signed_cashflow", "sum"),
+            order_count=("symbol", "count"),
+        )
+        .sort_values("day")
+        .reset_index(drop=True)
+    )
+    trend_df["cum_net_cashflow"] = trend_df["net_cashflow"].cumsum()
+    return orders_df, trend_df, None
+
+
+def build_portfolio_equity_history(range_label):
+    if not is_live_connected or alpaca_client is None:
+        return pd.DataFrame(), "Portfolio history is unavailable while disconnected from Alpaca."
+
+    range_map = {
+        "1D": {"period": "1D", "timeframe": "5Min"},
+        "1W": {"period": "1W", "timeframe": "15Min"},
+        "1M": {"period": "1M", "timeframe": "1D"},
+        "3M": {"period": "3M", "timeframe": "1D"},
+        "YTD": {"period": "12M", "timeframe": "1D", "filter_ytd": True},
+        "1Y": {"period": "1A", "timeframe": "1D"},
+        "ALL": {"period": "all", "timeframe": "1D"},
+    }
+    selected = range_map.get(range_label, range_map["1M"])
+
+    try:
+        history = alpaca_client.get_portfolio_history(
+            period=selected["period"],
+            timeframe=selected["timeframe"],
+            extended_hours=True,
+        )
+    except Exception as history_err:
+        return pd.DataFrame(), f"Unable to load portfolio history: {history_err}"
+
+    timestamps = list(getattr(history, "timestamp", []) or [])
+    equity_values = list(getattr(history, "equity", []) or [])
+    profit_loss_values = list(getattr(history, "profit_loss", []) or [])
+
+    if not timestamps or not equity_values:
+        return pd.DataFrame(), None
+
+    history_df = pd.DataFrame(
+        {
+            "timestamp": pd.to_datetime(timestamps, unit="s", utc=True).tz_convert(None),
+            "equity": pd.to_numeric(equity_values, errors="coerce"),
+            "profit_loss": pd.to_numeric(profit_loss_values, errors="coerce"),
+        }
+    ).dropna(subset=["equity"])
+
+    if selected.get("filter_ytd"):
+        current_year = datetime.now().year
+        history_df = history_df[history_df["timestamp"].dt.year == current_year].copy()
+
+    if history_df.empty:
+        return pd.DataFrame(), None
+
+    history_df["equity_change"] = history_df["equity"].diff().fillna(0.0)
+    return history_df.reset_index(drop=True), None
 
 database.initialize_database()
 
@@ -374,6 +615,23 @@ with tab_open_positions:
         styled_mock = mock_ledger_data.style.apply(style_profit_loss_row, axis=1)
         st.dataframe(styled_mock, use_container_width=True, hide_index=True)
 
+    st.markdown("---")
+    with st.expander("📜 History Orders List (Last 10 Closed Orders)", expanded=False):
+        closed_history_df, closed_history_message = build_closed_order_history(limit_round_trips=10)
+
+        if closed_history_message is not None:
+            st.info(closed_history_message)
+        elif closed_history_df.empty:
+            st.info("No closed buy/sell orders found yet. This section will populate after your first completed round-trip trade.")
+        else:
+            def style_closed_pnl_row(row):
+                is_profit = "-" not in str(row["Realized P&L"])
+                color_text = "#00c853" if is_profit else "#ef5350"
+                return [f"color: {color_text}; font-weight: bold;" if col == "Realized P&L" else "" for col in row.index]
+
+            styled_closed_history = closed_history_df.style.apply(style_closed_pnl_row, axis=1)
+            st.dataframe(styled_closed_history, use_container_width=True, hide_index=True)
+
 # --- TAB 3: LIVE BOT TERMINAL LOGS ---
 with tab_scanner:
     st.subheader("📡 Real-Time Strategy Activity Stream")
@@ -391,8 +649,159 @@ with tab_scanner:
 # --- TAB 4: ACCOUNT PERFORMANCE ---
 with tab_performance:
     st.subheader("📈 Performance Metrics Ledger Logs")
-    if not trades_df.empty: st.dataframe(trades_df, use_container_width=True, hide_index=True)
-    else: st.info("Ledger completely empty. Awaiting engine breakout entry signals...")
+    selected_range = st.radio(
+        "Performance Range",
+        ["1D", "1W", "1M", "3M", "YTD", "1Y", "ALL"],
+        horizontal=True,
+        key="performance_range_selector",
+        label_visibility="collapsed",
+    )
+
+    equity_history_df, equity_history_message = build_portfolio_equity_history(selected_range)
+    if equity_history_message is not None:
+        st.info(equity_history_message)
+    elif not equity_history_df.empty:
+        start_equity = float(equity_history_df.iloc[0]["equity"])
+        current_equity = float(equity_history_df.iloc[-1]["equity"])
+        equity_delta = current_equity - start_equity
+        equity_delta_pct = (equity_delta / start_equity * 100.0) if start_equity else 0.0
+        curve_color = "#00c853" if equity_delta >= 0 else "#ef5350"
+
+        header_col1, header_col2 = st.columns([3.3, 1.7])
+        with header_col1:
+            st.markdown("<div class='performance-shell'>", unsafe_allow_html=True)
+            st.markdown("<div class='performance-kicker'>TradotX Paper Portfolio</div>", unsafe_allow_html=True)
+            st.markdown(f"<div class='performance-value'>${current_equity:,.2f}</div>", unsafe_allow_html=True)
+            st.markdown(
+                f"<div class='performance-delta' style='color:{curve_color};'>"
+                f"${equity_delta:+,.2f} ({equity_delta_pct:+.2f}%)</div>",
+                unsafe_allow_html=True,
+            )
+            st.markdown(
+                f"<div class='performance-subdelta'>Selected range: {selected_range} | updated from Alpaca portfolio history</div>",
+                unsafe_allow_html=True,
+            )
+            st.markdown(
+                "<div class='performance-pill-row'>"
+                "<span class='performance-pill'>Paper Trading</span>"
+                f"<span class='performance-pill'>Buying Power ${liquid_cash_available:,.2f}</span>"
+                f"<span class='performance-pill'>Open Positions {len(open_positions_list)}</span>"
+                "</div>",
+                unsafe_allow_html=True,
+            )
+            st.markdown("</div>", unsafe_allow_html=True)
+        with header_col2:
+            st.metric("Range High", f"${equity_history_df['equity'].max():,.2f}")
+            st.metric("Range Low", f"${equity_history_df['equity'].min():,.2f}")
+            st.metric("Net Change", f"${equity_delta:+,.2f}", f"{equity_delta_pct:+.2f}%")
+
+        equity_fig = go.Figure()
+        equity_fig.add_trace(
+            go.Scatter(
+                x=equity_history_df["timestamp"],
+                y=equity_history_df["equity"],
+                mode="lines",
+                name="Portfolio Value",
+                line=dict(color=curve_color, width=3, shape="spline", smoothing=0.45),
+                fill="tozeroy",
+                fillcolor="rgba(0, 200, 83, 0.10)" if equity_delta >= 0 else "rgba(239, 83, 80, 0.10)",
+                hovertemplate="%{x|%Y-%m-%d %H:%M}<br>$%{y:,.2f}<extra></extra>",
+            )
+        )
+        equity_fig.update_layout(
+            template="plotly_dark",
+            title=f"Portfolio Equity Curve ({selected_range})",
+            height=440,
+            margin=dict(l=10, r=10, t=42, b=8),
+            showlegend=False,
+            paper_bgcolor="#0b0e14",
+            plot_bgcolor="#0b0e14",
+            hovermode="x unified",
+            hoverlabel=dict(bgcolor="#0f131b", bordercolor=curve_color, font=dict(color="#f8fafc")),
+        )
+        equity_fig.update_xaxes(showgrid=False, showline=False, zeroline=False, title=None, showticklabels=False)
+        equity_fig.update_yaxes(showgrid=False, showline=False, zeroline=False, title=None, tickprefix="$")
+        st.plotly_chart(equity_fig, use_container_width=True)
+
+    order_flow_df, order_trend_df, order_flow_message = build_order_flow_trend(limit_orders=1000)
+
+    if order_flow_message is not None:
+        st.info(order_flow_message)
+    elif order_trend_df.empty:
+        st.info("No closed buy/sell orders found yet. Execute trades to populate performance flow charts.")
+    else:
+        flow_fig = go.Figure()
+        flow_fig.add_bar(
+            x=order_trend_df["day"],
+            y=order_trend_df["buy_value"],
+            name="Buy Value",
+            marker_color="#ef5350",
+        )
+        flow_fig.add_bar(
+            x=order_trend_df["day"],
+            y=order_trend_df["sell_value"],
+            name="Sell Value",
+            marker_color="#00c853",
+        )
+        flow_fig.update_layout(
+            barmode="group",
+            template="plotly_dark",
+            title="Daily Buy vs Sell Dollar Flow",
+            xaxis_title="Trade Day",
+            yaxis_title="Dollar Value",
+            margin=dict(l=20, r=20, t=45, b=20),
+            height=320,
+        )
+        st.plotly_chart(flow_fig, use_container_width=True)
+
+        trend_fig = go.Figure()
+        trend_fig.add_trace(
+            go.Scatter(
+                x=order_trend_df["day"],
+                y=order_trend_df["cum_net_cashflow"],
+                mode="lines+markers",
+                name="Cumulative Net Cashflow",
+                line=dict(color="#2962ff", width=3),
+            )
+        )
+        trend_fig.add_hline(y=0, line_dash="dash", line_color="#848e9c")
+        trend_fig.update_layout(
+            template="plotly_dark",
+            title="Account Dollar Trend (Sell Inflows - Buy Outflows)",
+            xaxis_title="Trade Day",
+            yaxis_title="Cumulative Net Dollar Flow",
+            margin=dict(l=20, r=20, t=45, b=20),
+            height=320,
+        )
+        st.plotly_chart(trend_fig, use_container_width=True)
+
+        summary_col1, summary_col2, summary_col3, summary_col4 = st.columns(4)
+        with summary_col1:
+            st.metric("Total Buy Value", f"${order_trend_df['buy_value'].sum():,.2f}")
+        with summary_col2:
+            st.metric("Total Sell Value", f"${order_trend_df['sell_value'].sum():,.2f}")
+        with summary_col3:
+            net_flow = float(order_trend_df["net_cashflow"].sum())
+            st.metric("Net Cashflow", f"${net_flow:,.2f}")
+        with summary_col4:
+            st.metric("Closed Orders", f"{int(order_trend_df['order_count'].sum())}")
+
+        st.markdown("### Recent Closed Orders")
+        table_df = order_flow_df.tail(50).iloc[::-1].copy()
+        table_df["timestamp"] = table_df["timestamp"].dt.strftime("%Y-%m-%d %H:%M:%S")
+        table_df["price"] = table_df["price"].map(lambda x: f"${x:,.2f}")
+        table_df["notional"] = table_df["notional"].map(lambda x: f"${x:,.2f}")
+        table_df["side"] = table_df["side"].str.upper()
+        table_df = table_df[["timestamp", "symbol", "side", "qty", "price", "notional"]]
+        table_df.columns = ["Filled At", "Symbol", "Side", "Qty", "Avg Fill", "Dollar Value"]
+        st.dataframe(table_df, use_container_width=True, hide_index=True)
+
+    st.markdown("---")
+    st.markdown("### Internal Trade Ledger")
+    if not trades_df.empty:
+        st.dataframe(trades_df, use_container_width=True, hide_index=True)
+    else:
+        st.info("Internal ledger is empty. Strategy has not logged submitted trade entries yet.")
 
 # --- TAB 5: PLATFORM OVERRIDES ---
 with tab_admin:

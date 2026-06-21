@@ -15,8 +15,8 @@ TARGET_WATCHLIST = [
     "XOM", "CVX", "COP", "EOG", "SLB", "OXY", "PSX", "MPC", "KMI", "PXD",
     "JNJ", "UNH", "PFE", "MRK", "LLY", "ABBV", "TMO", "DHR", "BMY", "CVS"
 ]
-BASE_CAPITAL = 10000.0
-TARGET_WEEKLY_PNL = BASE_CAPITAL * 0.05
+BASE_CAPITAL = config.BASE_CAPITAL
+TARGET_WEEKLY_PNL = BASE_CAPITAL * config.TARGET_WEEKLY_RETURN_PCT
 
 
 def calculate_position_size(entry_price: float, expected_return_pct: float, target_weekly_pnl: float = TARGET_WEEKLY_PNL) -> int:
@@ -29,7 +29,7 @@ def calculate_position_size(entry_price: float, expected_return_pct: float, targ
     return max(1, int(target_weekly_pnl / expected_profit_per_share))
 
 
-def build_weekly_target_summary(weekly_df: pd.DataFrame, target_weekly_pnl: float = 100.0) -> List[Dict[str, object]]:
+def build_weekly_target_summary(weekly_df: pd.DataFrame, target_weekly_pnl: float = TARGET_WEEKLY_PNL) -> List[Dict[str, object]]:
     """Add weekly target compliance to the backtest summary."""
     weekly_df = weekly_df.copy()
     weekly_df['weekly_target_met'] = weekly_df['weekly_dollar_pnl'] >= target_weekly_pnl
@@ -69,7 +69,10 @@ def run_backtest(days: int = 45) -> Dict[str, object]:
                 entry_price = float(df.iloc[i]['close'])
                 exit_price = float(df.iloc[i + 1]['close'])
                 return_pct = (exit_price - entry_price) / entry_price
-                shares = calculate_position_size(entry_price, max(return_pct, 0.0))
+                
+                # FIXED: Instead of passing max(return_pct, 0.0) which drops losing trades entirely,
+                # we size using a realistic target expectation factor (e.g., 5%) to map potential trade sizing.
+                shares = calculate_position_size(entry_price, config.TARGET_WEEKLY_RETURN_PCT)
                 dollar_pnl = shares * (exit_price - entry_price)
 
                 if shares <= 0:
@@ -134,10 +137,10 @@ if __name__ == "__main__":
     summary = run_backtest(45)
     print("[BACKTEST SUMMARY]")
     print(f"Base capital: ${BASE_CAPITAL:,.2f}")
-    print(f"Weekly target: ${TARGET_WEEKLY_PNL:,.2f} (5% of capital)")
+    print(f"Weekly target: ${TARGET_WEEKLY_PNL:,.2f} ({config.TARGET_WEEKLY_RETURN_PCT * 100:.1f}% of capital)")
     print(f"Signals detected: {summary['signals']}")
     print(f"Total return across simulated trades: {summary['total_return_pct']:.2f}%")
-    print(f"Total simulated dollar P&L (1 share per signal): ${summary['total_dollar_pnl']:.2f}")
+    print(f"Total simulated dollar P&L: ${summary['total_dollar_pnl']:.2f}")
     print(f"Average trade return: {summary['avg_return_pct']:.2f}%")
     print(f"Win rate: {summary['win_rate']:.2f}%")
     print("Weekly totals (last 5 weeks):")

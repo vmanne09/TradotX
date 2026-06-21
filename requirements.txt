@@ -5,3 +5,4 @@ plotly==5.19.0
 python-dotenv==1.0.1
 alpaca-trade-api
 streamlit-autorefresh
+robin-stocks
