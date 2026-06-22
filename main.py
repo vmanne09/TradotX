@@ -29,6 +29,13 @@ TARGET_WATCHLIST = [
 ]
 DB_NAME = database.DB_NAME
 
+WEEKLY_STATE = {
+    "week_key": None,
+    "start_equity": None,
+}
+
+POSITION_STATE = {}
+
 def log_bot_activity(message_text):
     safe_text = ''.join(ch for ch in message_text if ord(ch) < 128)
     conn = sqlite3.connect(DB_NAME, timeout=30)
@@ -51,10 +58,50 @@ def get_open_position_qty_map():
             symbol = str(getattr(pos, 'symbol', '')).upper()
             qty = abs(float(getattr(pos, 'qty', 0) or 0))
             if symbol and qty > 0:
-                qty_map[symbol] = qty
+                avg_entry = float(getattr(pos, 'avg_entry_price', 0) or 0)
+                qty_map[symbol] = {"qty": qty, "avg_entry": avg_entry}
     except Exception as exc:
         log_bot_activity(f"⚠️ Could not refresh open positions snapshot: {exc}")
     return qty_map
+
+
+def _current_week_key(now_dt: datetime) -> str:
+    year, week_num, _ = now_dt.isocalendar()
+    return f"{year}-W{week_num:02d}"
+
+
+def evaluate_weekly_governor(account_info):
+    """Return (allow_new_entries, reason_text, risk_mode) based on weekly P&L guardrails."""
+    if not config.ENABLE_WEEKLY_GOVERNOR:
+        return True, "weekly-governor-disabled", "normal"
+
+    now = datetime.now()
+    week_key = _current_week_key(now)
+    equity = float(getattr(account_info, "equity", config.BASE_CAPITAL) or config.BASE_CAPITAL)
+
+    if WEEKLY_STATE["week_key"] != week_key or WEEKLY_STATE["start_equity"] is None:
+        WEEKLY_STATE["week_key"] = week_key
+        WEEKLY_STATE["start_equity"] = equity
+        return True, "weekly-reset", "normal"
+
+    start_equity = float(WEEKLY_STATE["start_equity"] or equity)
+    weekly_pnl = equity - start_equity
+
+    capital_reference = equity if config.COMPOUND_WITH_EQUITY else config.BASE_CAPITAL
+    target_weekly_pnl = capital_reference * config.TARGET_WEEKLY_RETURN_PCT * config.WEEKLY_PROFIT_LOCK_MULTIPLIER
+    max_weekly_drawdown = capital_reference * config.MAX_WEEKLY_DRAWDOWN_PCT
+
+    if config.BLOCK_NEW_ENTRIES_AFTER_PROFIT_LOCK and weekly_pnl >= target_weekly_pnl:
+        return False, f"weekly-profit-lock active (+${weekly_pnl:,.2f})", "locked"
+
+    if config.BLOCK_NEW_ENTRIES_AFTER_DRAWDOWN and weekly_pnl <= -max_weekly_drawdown:
+        return False, f"weekly-drawdown-brake active (${weekly_pnl:,.2f})", "locked"
+
+    defensive_trigger = -target_weekly_pnl * config.DEFENSIVE_MODE_TRIGGER_PCT
+    if weekly_pnl <= defensive_trigger:
+        return True, f"defensive-mode active (${weekly_pnl:,.2f})", "defensive"
+
+    return True, "within-weekly-risk-band", "normal"
 
 def run_trading_strategy_cycle():
     timestamp_now = datetime.now().strftime('%H:%M:%S')
@@ -64,10 +111,12 @@ def run_trading_strategy_cycle():
     try:
         cur = conn.cursor()
         open_position_qty_map = get_open_position_qty_map()
+        open_position_count = len(open_position_qty_map)
         account_info = trading_broker.get_account()
         market_clock = trading_broker.get_clock()
+        can_open_entries, weekly_guard_reason, risk_mode = evaluate_weekly_governor(account_info)
 
-        lookback = datetime.now() - dt.timedelta(days=45)
+        lookback = datetime.now() - dt.timedelta(days=120)
 
         for symbol in TARGET_WATCHLIST:
             try:
@@ -95,9 +144,30 @@ def run_trading_strategy_cycle():
                 """, (symbol, current_price, timestamp_now))
                 conn.commit()
 
-                held_qty = float(open_position_qty_map.get(symbol, 0.0) or 0.0)
+                position_info = open_position_qty_map.get(symbol, {"qty": 0.0, "avg_entry": 0.0})
+                held_qty = float(position_info.get("qty", 0.0) or 0.0)
+                avg_entry = float(position_info.get("avg_entry", 0.0) or 0.0)
+                symbol_regime = indicators.detect_market_regime(df)
                 if held_qty > 0:
-                    if indicators.is_exit_setup(df):
+                    state = POSITION_STATE.setdefault(symbol, {})
+                    peak_price = max(float(state.get("peak_price", current_price) or current_price), current_price)
+                    state["peak_price"] = peak_price
+
+                    if indicators.should_hold_for_profit_run(
+                        df=df,
+                        entry_price=avg_entry,
+                        current_price=current_price,
+                        atr=atr,
+                        peak_price=peak_price,
+                    ):
+                        if avg_entry > 0:
+                            uplift = ((current_price - avg_entry) / avg_entry) * 100.0
+                            log_bot_activity(
+                                f"🚀 PROFIT-RUN HOLD: {symbol} at +{uplift:.2f}% | peak=${peak_price:,.2f} | momentum strong."
+                            )
+                        continue
+
+                    if indicators.is_exit_setup(df, regime=symbol_regime, risk_mode=risk_mode):
                         if not engine.can_execute_order(account_info, market_clock):
                             log_bot_activity(f"🛑 Exit signal detected for {symbol} but compliance blocked execution at ${current_price:,.2f}.")
                             continue
@@ -107,13 +177,27 @@ def run_trading_strategy_cycle():
                             continue
 
                         exit_order = trading_broker.submit_exit_order(symbol, held_qty)
-                        open_position_qty_map[symbol] = 0.0
+                        open_position_qty_map[symbol] = {"qty": 0.0, "avg_entry": 0.0}
+                        POSITION_STATE.pop(symbol, None)
+                        open_position_count = max(0, open_position_count - 1)
                         log_bot_activity(
                             f"✅ EXIT TRIGGERED: {symbol} sold {held_qty:g} shares at signal price ${current_price:,.2f} | order_id={getattr(exit_order, 'id', 'N/A')}"
                         )
                     continue
 
-                if not indicators.is_high_probability_setup(df):
+                if not can_open_entries:
+                    log_bot_activity(f"🧯 Entry skipped for {symbol}: {weekly_guard_reason}.")
+                    continue
+
+                if symbol_regime == "bear" and not config.ALLOW_BEAR_ENTRIES:
+                    log_bot_activity(f"⛔ Entry skipped for {symbol}: bear-regime filter active.")
+                    continue
+
+                if not engine.can_open_new_position(open_position_count):
+                    log_bot_activity(f"🧮 Entry skipped for {symbol}: max open positions ({config.MAX_OPEN_POSITIONS}) reached.")
+                    continue
+
+                if not indicators.is_high_probability_setup(df, regime=symbol_regime, risk_mode=risk_mode):
                     continue
 
                 if not engine.can_execute_order(account_info, market_clock):
@@ -129,6 +213,10 @@ def run_trading_strategy_cycle():
                     log_bot_activity(f"🛑 Compliance guard blocked {symbol} at ${current_price:,.2f}.")
                     continue
 
+                open_position_count += 1
+                open_position_qty_map[symbol] = {"qty": float(submitted_order.qty or 0), "avg_entry": current_price}
+                POSITION_STATE[symbol] = {"peak_price": current_price}
+
                 take_profit = getattr(submitted_order, 'take_profit', None)
                 stop_loss = getattr(submitted_order, 'stop_loss', None)
                 database.log_trade_execution(
@@ -140,7 +228,7 @@ def run_trading_strategy_cycle():
                     stop_loss or current_price,
                 )
                 log_bot_activity(
-                    f"🎯 SETUP MATCHED: {symbol} at ${current_price:,.2f} | qty={submitted_order.qty} | tp=${float(take_profit or current_price):.2f} | sl=${float(stop_loss or current_price):.2f}"
+                    f"🎯 SETUP MATCHED: {symbol} [{symbol_regime}/{risk_mode}] at ${current_price:,.2f} | qty={submitted_order.qty} | tp=${float(take_profit or current_price):.2f} | sl=${float(stop_loss or current_price):.2f}"
                 )
 
             except Exception as e:

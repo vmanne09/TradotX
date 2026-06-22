@@ -21,13 +21,17 @@ def can_execute_order(account_info, market_clock=None) -> bool:
     daytrade_count = int(getattr(account_info, "daytrade_count", 0) or 0)
     pattern_day_trader = bool(getattr(account_info, "pattern_day_trader", False))
 
-    if equity < 25000.00 and (pattern_day_trader or daytrade_count >= 3):
+    if config.ENFORCE_PDT_RULE and equity < 25000.00 and (pattern_day_trader or daytrade_count >= 3):
         return False
 
-    if market_clock is not None and not bool(getattr(market_clock, "is_open", False)):
+    if config.ENFORCE_MARKET_HOURS and market_clock is not None and not bool(getattr(market_clock, "is_open", False)):
         return False
 
     return True
+
+
+def can_open_new_position(open_position_count: int) -> bool:
+    return int(open_position_count or 0) < max(1, config.MAX_OPEN_POSITIONS)
 
 
 def calculate_order_plan(symbol: str, current_price: float, atr: float, account_info, market_clock=None):
@@ -40,12 +44,12 @@ def calculate_order_plan(symbol: str, current_price: float, atr: float, account_
         print(f"[TRADOTX COMPLIANCE] Defensively blocked execution on {symbol_upper} for safety.")
         return None
 
-    if float(account_info.equity) < 25000.00 and int(account_info.daytrade_count) >= 3:
-        print(f"[TRADOTX COMPLIANCE] Blocked trade for {symbol_upper} to avoid Broker PDT suspension.")
-        return None
-
     available_cash = float(account_info.cash)
-    investment_budget = available_cash * config.ENTRY_BUDGET_FRACTION
+    equity = float(getattr(account_info, "equity", config.BASE_CAPITAL) or config.BASE_CAPITAL)
+
+    budget_by_cash = available_cash * config.ENTRY_BUDGET_FRACTION
+    budget_by_symbol_limit = equity * config.MAX_SYMBOL_EXPOSURE_PCT
+    investment_budget = min(budget_by_cash, budget_by_symbol_limit)
     if investment_budget < config.MIN_ENTRY_BUDGET_DOLLARS:
         print(f"[RISK MANAGER] Balance pool too low to deploy a ${config.MIN_ENTRY_BUDGET_DOLLARS:,.2f} minimum entry budget.")
         return None
@@ -54,7 +58,7 @@ def calculate_order_plan(symbol: str, current_price: float, atr: float, account_
     stop_loss_price = current_price - (atr_floor * config.STOP_LOSS_ATR_MULTIPLIER)
     take_profit_price = current_price + (atr_floor * config.TAKE_PROFIT_ATR_MULTIPLIER)
 
-    capital_reference = float(getattr(account_info, "equity", config.BASE_CAPITAL) or config.BASE_CAPITAL)
+    capital_reference = equity
     if not config.COMPOUND_WITH_EQUITY:
         capital_reference = config.BASE_CAPITAL
     target_weekly_pnl = capital_reference * config.TARGET_WEEKLY_RETURN_PCT

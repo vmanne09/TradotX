@@ -1,13 +1,12 @@
-import subprocess
-import sys
+import hashlib
+import hmac
 
-# 📦 AUTOMATED DEPENDENCY ANCHOR: Verifies and installs the autorefresh module if missing inside the .venv
+# 📦 AUTREFRESH IMPORT GUARD: Never install dependencies at runtime for security.
 try:
     from streamlit_autorefresh import st_autorefresh
 except ModuleNotFoundError:
-    print("📦 Autorefresh module missing. Automatically installing to environment...")
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "streamlit-autorefresh"])
-    from streamlit_autorefresh import st_autorefresh
+    def st_autorefresh(interval=5000, key="autorefresh-fallback"):
+        return None
 
 import streamlit as st
 import pandas as pd
@@ -26,6 +25,38 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded"
 )
+
+
+def _hash_password(raw: str) -> str:
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def enforce_dashboard_auth():
+    if not config.ENABLE_DASHBOARD_AUTH:
+        return
+
+    expected_hash = (config.DASHBOARD_PASSWORD_HASH or "").strip().lower()
+    if not expected_hash:
+        st.error("Dashboard auth is enabled, but TRADOTX_DASHBOARD_PASSWORD_HASH is not configured.")
+        st.stop()
+
+    if st.session_state.get("tradotx_dashboard_authenticated"):
+        return
+
+    st.title("TradotX Secure Console")
+    st.warning("Authentication required.")
+    password_input = st.text_input("Enter dashboard passcode", type="password")
+    if st.button("Unlock Dashboard"):
+        candidate_hash = _hash_password(password_input).lower()
+        if hmac.compare_digest(candidate_hash, expected_hash):
+            st.session_state["tradotx_dashboard_authenticated"] = True
+            st.rerun()
+        st.error("Invalid passcode.")
+
+    st.stop()
+
+
+enforce_dashboard_auth()
 
 # 🔄 AUTOMATIC INTERFACE REFRESH LOOP: Forces UI to query the local pricing cache database every 5 seconds
 st_autorefresh(interval=5000, key="matrix_ticker_counter")
