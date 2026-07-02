@@ -54,7 +54,18 @@ class AlpacaBroker(BaseBroker):
         from alpaca.trading.enums import OrderSide, TimeInForce
         from alpaca.trading.requests import MarketOrderRequest
 
-        req = MarketOrderRequest(symbol=symbol, qty=round(float(qty), 4), side=OrderSide.SELL, time_in_force=TimeInForce.DAY)
+        # Exit orders use OPG (at open) when market is closed, DAY during open hours.
+        # This avoids overnight expiry while still routing immediate exits intraday.
+        try:
+            market_clock = self.get_clock()
+            if not market_clock or not getattr(market_clock, 'is_open', False):
+                time_in_force = TimeInForce.OPG  # Next open
+            else:
+                time_in_force = TimeInForce.DAY  # Regular market hours
+        except:
+            time_in_force = TimeInForce.DAY
+        
+        req = MarketOrderRequest(symbol=symbol, qty=round(float(qty), 4), side=OrderSide.SELL, time_in_force=time_in_force)
         return self.client.submit_order(req)
 
 

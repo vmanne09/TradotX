@@ -34,7 +34,7 @@ WEEKLY_STATE = {
     "start_equity": None,
 }
 
-POSITION_STATE = {}
+POSITION_STATE = {}  # Format: {symbol: {peak_price, entry_time_minutes_ago}}
 
 def log_bot_activity(message_text):
     safe_text = ''.join(ch for ch in message_text if ord(ch) < 128)
@@ -153,6 +153,19 @@ def run_trading_strategy_cycle():
                     peak_price = max(float(state.get("peak_price", current_price) or current_price), current_price)
                     state["peak_price"] = peak_price
 
+                    # Hard max-hold time stop (5+ hours held = force exit if lossy or signal fires)
+                    hold_minutes = state.get("hold_minutes", 0)
+                    force_exit_by_time = hold_minutes >= (config.MAX_HOLD_DAYS * 24 * 60)  # ~5 days -> ~7200 min
+                    if force_exit_by_time and (current_price < avg_entry or indicators.is_exit_setup(df, regime=symbol_regime, risk_mode=risk_mode)):
+                        log_bot_activity(f"⏰ HARD STOP (max-hold exceeded): {symbol} forced exit after {hold_minutes}min hold.")
+                        if engine.can_execute_exit_order(account_info, market_clock):
+                            exit_order = trading_broker.submit_exit_order(symbol, held_qty)
+                            open_position_qty_map[symbol] = {"qty": 0.0, "avg_entry": 0.0}
+                            POSITION_STATE.pop(symbol, None)
+                            open_position_count = max(0, open_position_count - 1)
+                            log_bot_activity(f"✅ HARD EXIT: {symbol} sold {held_qty:g} shares at ${current_price:,.2f}")
+                        continue
+
                     if indicators.should_hold_for_profit_run(
                         df=df,
                         entry_price=avg_entry,
@@ -168,8 +181,8 @@ def run_trading_strategy_cycle():
                         continue
 
                     if indicators.is_exit_setup(df, regime=symbol_regime, risk_mode=risk_mode):
-                        if not engine.can_execute_order(account_info, market_clock):
-                            log_bot_activity(f"🛑 Exit signal detected for {symbol} but compliance blocked execution at ${current_price:,.2f}.")
+                        if not engine.can_execute_exit_order(account_info, market_clock):
+                            log_bot_activity(f"🛑 Exit signal detected for {symbol} but exit compliance blocked at ${current_price:,.2f}.")
                             continue
 
                         if not config.ENABLE_LIVE_TRADING:
@@ -184,6 +197,11 @@ def run_trading_strategy_cycle():
                             f"✅ EXIT TRIGGERED: {symbol} sold {held_qty:g} shares at signal price ${current_price:,.2f} | order_id={getattr(exit_order, 'id', 'N/A')}"
                         )
                     continue
+                else:
+                    # Track hold time for positions
+                    if symbol in POSITION_STATE:
+                        state = POSITION_STATE[symbol]
+                        state["hold_minutes"] = state.get("hold_minutes", 0) + 1  # Increment every cycle (~30s per cycle)
 
                 if not can_open_entries:
                     log_bot_activity(f"🧯 Entry skipped for {symbol}: {weekly_guard_reason}.")
@@ -215,7 +233,7 @@ def run_trading_strategy_cycle():
 
                 open_position_count += 1
                 open_position_qty_map[symbol] = {"qty": float(submitted_order.qty or 0), "avg_entry": current_price}
-                POSITION_STATE[symbol] = {"peak_price": current_price}
+                POSITION_STATE[symbol] = {"peak_price": current_price, "hold_minutes": 0}
 
                 take_profit = getattr(submitted_order, 'take_profit', None)
                 stop_loss = getattr(submitted_order, 'stop_loss', None)

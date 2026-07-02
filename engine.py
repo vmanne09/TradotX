@@ -34,6 +34,23 @@ def can_open_new_position(open_position_count: int) -> bool:
     return int(open_position_count or 0) < max(1, config.MAX_OPEN_POSITIONS)
 
 
+def can_execute_exit_order(account_info, market_clock=None) -> bool:
+    """Return True when account is eligible to EXIT (less strict than entry compliance).
+    Exit priority: always allow market-hours sells unless trading_blocked/account_blocked.
+    For exits, we ignore ENFORCE_MARKET_HOURS because exits can execute at next market open (OPG).
+    """
+    trading_blocked = getattr(account_info, "trading_blocked", False)
+    account_blocked = getattr(account_info, "account_blocked", False)
+    trade_suspended = getattr(account_info, "trade_suspended_by_user", False)
+    
+    if trading_blocked or account_blocked or trade_suspended:
+        return False
+
+    # For exits: IGNORE market hours check - allow placing exit orders anytime
+    # They'll execute at the next market open using TimeInForce.OPG
+    return True
+
+
 def calculate_order_plan(symbol: str, current_price: float, atr: float, account_info, market_clock=None):
     symbol_upper = symbol.upper()
 
