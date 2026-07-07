@@ -223,18 +223,81 @@ alpaca_client = None
 is_live_connected = False
 PAPER_START_BASIS = 100000.00
 
+
+def _safe_float(value, default=0.0):
+    try:
+        if value is None:
+            return float(default)
+        return float(value)
+    except Exception:
+        return float(default)
+
+
+def _load_equity_baseline(default_basis):
+    """Use earliest available portfolio equity as baseline for net performance."""
+    if not is_live_connected or alpaca_client is None:
+        return float(default_basis)
+
+    try:
+        history = alpaca_client.get_portfolio_history(period="all", timeframe="1D", extended_hours=True)
+        equity_values = list(getattr(history, "equity", []) or [])
+        if equity_values:
+            baseline = _safe_float(equity_values[0], default_basis)
+            if baseline > 0:
+                return baseline
+    except Exception:
+        pass
+
+    return float(default_basis)
+
+
+def build_open_exit_levels_map():
+    """Map each symbol to live open exit levels pulled from open sell orders."""
+    levels = {}
+    if not is_live_connected or alpaca_client is None:
+        return levels
+
+    try:
+        open_orders = alpaca_client.list_orders(status="open", limit=500)
+    except Exception:
+        return levels
+
+    for order in open_orders:
+        symbol = str(getattr(order, "symbol", "") or "").upper()
+        side = str(getattr(order, "side", "") or "").lower()
+        order_type = str(getattr(order, "type", "") or "").lower()
+        if not symbol or side != "sell":
+            continue
+
+        row = levels.setdefault(symbol, {"stop": None, "target": None})
+        if order_type == "limit":
+            row["target"] = _safe_float(getattr(order, "limit_price", None), row["target"])
+        elif order_type in {"stop", "stop_limit"}:
+            row["stop"] = _safe_float(getattr(order, "stop_price", None), row["stop"])
+
+    return levels
+
 try:
     alpaca_client = tradeapi.REST(ALPACA_API_KEY, ALPACA_SECRET_KEY, ALPACA_BASE_URL, api_version='v2')
     alpaca_account_profile = alpaca_client.get_account()
-    portfolio_net_worth = float(alpaca_account_profile.equity)
-    liquid_cash_available = float(alpaca_account_profile.cash)
-    current_capital_invested = portfolio_net_worth - liquid_cash_available
+    portfolio_net_worth = _safe_float(getattr(alpaca_account_profile, "equity", 0.0), PAPER_START_BASIS)
+    reported_cash_balance = _safe_float(getattr(alpaca_account_profile, "cash", 0.0), portfolio_net_worth)
+    buying_power_available = _safe_float(getattr(alpaca_account_profile, "buying_power", 0.0), 0.0)
+    short_market_value = _safe_float(getattr(alpaca_account_profile, "short_market_value", 0.0), 0.0)
+
+    # Raw cash may include short-sale proceeds. Normalize so "Available Cash Balance"
+    # reflects net available cash-like balance instead of inflated gross cash.
+    liquid_cash_available = reported_cash_balance + min(short_market_value, 0.0)
+
     open_positions_list = alpaca_client.list_positions()
     is_live_connected = True
 except Exception as init_err:
     st.sidebar.error(f"⚠️ Network Authorization Failure: {init_err}")
-    portfolio_net_worth, liquid_cash_available, current_capital_invested = PAPER_START_BASIS, PAPER_START_BASIS, 0.00
+    portfolio_net_worth, liquid_cash_available = PAPER_START_BASIS, PAPER_START_BASIS
+    buying_power_available = 0.00
     open_positions_list = []
+
+PERFORMANCE_BASIS = _load_equity_baseline(PAPER_START_BASIS)
 
 DB_NAME = database.DB_NAME
 
@@ -467,6 +530,58 @@ def build_portfolio_equity_history(range_label):
     history_df["equity_change"] = history_df["equity"].diff().fillna(0.0)
     return history_df.reset_index(drop=True), None
 
+
+def build_account_trend_history(range_label):
+    """Build account equity history for the global trend chart under tabs."""
+    if not is_live_connected or alpaca_client is None:
+        return pd.DataFrame(), "Account trend is unavailable while disconnected from Alpaca."
+
+    range_map = {
+        "1D": {"period": "1D", "timeframe": "5Min"},
+        "5D": {"period": "1W", "timeframe": "15Min"},
+        "1W": {"period": "1W", "timeframe": "15Min"},
+        "2W": {"period": "1M", "timeframe": "1H"},
+        "1M": {"period": "1M", "timeframe": "1D"},
+        "3M": {"period": "3M", "timeframe": "1D"},
+        "6M": {"period": "6M", "timeframe": "1D"},
+        "1Y": {"period": "1A", "timeframe": "1D"},
+        # Use ALL and trim to 2 years to avoid unsupported period issues.
+        "2Y": {"period": "all", "timeframe": "1D", "trim_days": 730},
+    }
+    selected = range_map.get(range_label, range_map["1M"])
+
+    try:
+        history = alpaca_client.get_portfolio_history(
+            period=selected["period"],
+            timeframe=selected["timeframe"],
+            extended_hours=True,
+        )
+    except Exception as trend_err:
+        return pd.DataFrame(), f"Unable to load account trend: {trend_err}"
+
+    timestamps = list(getattr(history, "timestamp", []) or [])
+    equity_values = list(getattr(history, "equity", []) or [])
+    if not timestamps or not equity_values:
+        return pd.DataFrame(), None
+
+    trend_df = pd.DataFrame(
+        {
+            "timestamp": pd.to_datetime(timestamps, unit="s", utc=True).tz_convert(None),
+            "equity": pd.to_numeric(equity_values, errors="coerce"),
+        }
+    ).dropna(subset=["equity"]).sort_values("timestamp").reset_index(drop=True)
+
+    trim_days = selected.get("trim_days")
+    if trim_days:
+        min_ts = datetime.now() - timedelta(days=int(trim_days))
+        trend_df = trend_df[trend_df["timestamp"] >= min_ts].copy()
+
+    if trend_df.empty:
+        return pd.DataFrame(), None
+
+    return trend_df.reset_index(drop=True), None
+
+
 database.initialize_database()
 
 # Main Header Controls
@@ -475,15 +590,15 @@ st.caption("Verified beta baseline for live paper trading and historical simulat
 st.markdown("---")
 
 # Scoreboard Ribbon
-col1, col2, col3, col4, col5, col6 = st.columns(6)
+col1, col2, col3, col4, col5 = st.columns(5)
 with col1: st.metric(label="📊 Live Portfolio Value", value=f"${portfolio_net_worth:,.2f}")
 with col2: st.metric(label="💰 Available Cash Balance", value=f"${liquid_cash_available:,.2f}")
-with col3: st.metric(label="🔒 Total Assets Invested", value=f"${current_capital_invested:,.2f}")
-with col4:
-    net_diff = portfolio_net_worth - PAPER_START_BASIS
-    st.metric(label="📈 Net Performance Return", value=f"${net_diff:+,.2f}", delta=f"{(net_diff/PAPER_START_BASIS)*100:+.2f}% Growth")
-with col5: st.metric(label="💼 Open Positions Count", value=f"{len(open_positions_list)} Active")
-with col6: st.metric(label="🎯 Strategy Status Pulse", value="LIVE INTERFACE" if is_live_connected else "SIMULATING")
+with col3:
+    net_diff = portfolio_net_worth - PERFORMANCE_BASIS
+    net_pct = (net_diff / PERFORMANCE_BASIS * 100.0) if PERFORMANCE_BASIS else 0.0
+    st.metric(label="📈 Net Performance Return", value=f"${net_diff:+,.2f}", delta=f"{net_pct:+.2f}% Growth")
+with col4: st.metric(label="💼 Open Positions Count", value=f"{len(open_positions_list)} Active")
+with col5: st.metric(label="🎯 Strategy Status Pulse", value="LIVE INTERFACE" if is_live_connected else "SIMULATING")
 
 st.markdown("###")
 
@@ -558,7 +673,20 @@ with tab_portfolio:
                     """
                     st.markdown(html_split_panel, unsafe_allow_html=True)
                     
-                    st.slider(f"Stop (${est_stop:,.2f}) <- [Corridor] -> Target (${est_target:,.2f})", current_price * 0.95, current_price * 1.05, current_price, disabled=True, key=f"slide_{ticker}_{index}")
+                    slider_min = round(float(current_price * 0.95), 2)
+                    slider_max = round(float(current_price * 1.05), 2)
+                    slider_value = round(float(current_price), 2)
+                    slider_value = min(max(slider_value, slider_min), slider_max)
+
+                    st.slider(
+                        f"Stop (${est_stop:,.2f}) <- [Corridor] -> Target (${est_target:,.2f})",
+                        slider_min,
+                        slider_max,
+                        slider_value,
+                        step=0.01,
+                        disabled=True,
+                        key=f"slide_{ticker}_{index}",
+                    )
                     
                     live_candles = get_live_asset_bars(ticker, current_price)
                     fig = go.Figure(data=[go.Candlestick(x=live_candles['timestamp'], open=live_candles['open'], high=live_candles['high'], low=live_candles['low'], close=live_candles['close'])])
@@ -612,6 +740,7 @@ with tab_open_positions:
         return [f"color: {color_text}; font-weight: bold;" if col == "Profit/Loss Incurred" else "" for col in row.index]
 
     if is_live_connected and len(open_positions_list) > 0:
+        open_exit_levels = build_open_exit_levels_map()
         ledger_rows = []
         for pos in open_positions_list:
             symbol = pos.symbol
@@ -619,17 +748,20 @@ with tab_open_positions:
             entry_price = float(pos.avg_entry_price)
             current_price = float(pos.current_price)
             total_unrealized_pl = float(pos.unrealized_pl)
-            
-            algo_stop_loss = entry_price * 0.982
-            algo_profit_target = entry_price * 1.090  
+
+            symbol_levels = open_exit_levels.get(symbol, {})
+            stop_value = symbol_levels.get("stop")
+            target_value = symbol_levels.get("target")
+            stop_display = f"${stop_value:,.2f}" if stop_value and stop_value > 0 else "N/A"
+            target_display = f"${target_value:,.2f}" if target_value and target_value > 0 else "N/A"
             
             ledger_rows.append({
                 "Stock Code": symbol,
                 "Stock Name": COMPANY_DIRECTORY.get(symbol, "Unknown Asset"),
                 "Shares": qty,
                 "Entry Point": f"${entry_price:,.2f}",
-                "Exit Floor (Stop)": f"${algo_stop_loss:,.2f}",
-                "Exit Ceiling (Target)": f"${algo_profit_target:,.2f}",
+                "Exit Floor (Stop)": stop_display,
+                "Exit Ceiling (Target)": target_display,
                 "Current Price": f"${current_price:,.2f}",
                 "Profit/Loss Incurred": f"${total_unrealized_pl:+,.2f}"
             })
@@ -715,7 +847,7 @@ with tab_performance:
             st.markdown(
                 "<div class='performance-pill-row'>"
                 "<span class='performance-pill'>Paper Trading</span>"
-                f"<span class='performance-pill'>Buying Power ${liquid_cash_available:,.2f}</span>"
+                f"<span class='performance-pill'>Buying Power ${buying_power_available:,.2f}</span>"
                 f"<span class='performance-pill'>Open Positions {len(open_positions_list)}</span>"
                 "</div>",
                 unsafe_allow_html=True,
@@ -838,12 +970,77 @@ with tab_performance:
 with tab_admin:
     st.subheader("🔒 Verification Lockbox & Security Platform Overrides")
     st.markdown("---")
-    admin_user = st.text_input("Manager Username ID", placeholder="Type admin username...")
-    admin_token = st.text_input("Security Authorization Key Token", type="password", placeholder="Type password...")
-    if st.button("Verify Admin Authority Status", use_container_width=True):
-        if admin_user == "admin" and admin_token == "caterpillar5to1":
-            st.success("🔒 Identity Verified. Emergency security override unlocked.")
+    expected_hash = (config.DASHBOARD_PASSWORD_HASH or "").strip().lower()
+    if not expected_hash:
+        st.info("Emergency override is disabled until TRADOTX_DASHBOARD_PASSWORD_HASH is configured.")
+    else:
+        admin_user = st.text_input("Manager Username ID", placeholder="Type admin username...")
+        admin_token = st.text_input("Security Authorization Key Token", type="password", placeholder="Type password...")
+
+        if st.button("Verify Admin Authority Status", use_container_width=True):
+            token_hash = _hash_password(admin_token).lower()
+            if admin_user == "admin" and hmac.compare_digest(token_hash, expected_hash):
+                st.session_state["tradotx_admin_override_verified"] = True
+                st.success("🔒 Identity Verified. Emergency security override unlocked.")
+            else:
+                st.error("Authorization failed. Check credentials.")
+
+        if st.session_state.get("tradotx_admin_override_verified"):
             if st.button("🛑 EMERGENCY PANIC BUTTON: CLOSE ALL PORTFOLIOS", type="primary", use_container_width=True):
                 if is_live_connected:
                     alpaca_client.close_all_positions()
                     st.success("🚨 Market Order Instructions Routed: Closed out every open portfolio position globally!")
+
+
+st.markdown("---")
+st.subheader("📉 Trading Account Value Trend")
+trend_range = st.radio(
+    "Trend Window",
+    ["1D", "5D", "1W", "2W", "1M", "3M", "6M", "1Y", "2Y"],
+    horizontal=True,
+    key="account_trend_range_selector",
+)
+
+account_trend_df, account_trend_message = build_account_trend_history(trend_range)
+if account_trend_message is not None:
+    st.info(account_trend_message)
+elif account_trend_df.empty:
+    st.info("No portfolio history is available for the selected range yet.")
+else:
+    trend_delta = float(account_trend_df.iloc[-1]["equity"] - account_trend_df.iloc[0]["equity"])
+    trend_delta_pct = 0.0
+    base_equity = float(account_trend_df.iloc[0]["equity"])
+    if base_equity:
+        trend_delta_pct = (trend_delta / base_equity) * 100.0
+
+    header_col_a, header_col_b, header_col_c = st.columns(3)
+    with header_col_a:
+        st.metric("Current Portfolio Value", f"${float(account_trend_df.iloc[-1]['equity']):,.2f}")
+    with header_col_b:
+        st.metric("Range Change", f"${trend_delta:+,.2f}", f"{trend_delta_pct:+.2f}%")
+    with header_col_c:
+        st.metric("Data Points", f"{len(account_trend_df):,}")
+
+    trend_color = "#00c853" if trend_delta >= 0 else "#ef5350"
+    account_fig = go.Figure()
+    account_fig.add_trace(
+        go.Scatter(
+            x=account_trend_df["timestamp"],
+            y=account_trend_df["equity"],
+            mode="lines",
+            name="Live Portfolio Value",
+            line=dict(color=trend_color, width=3),
+            hovertemplate="%{x|%Y-%m-%d %H:%M}<br>$%{y:,.2f}<extra></extra>",
+        )
+    )
+    account_fig.update_layout(
+        template="plotly_dark",
+        title=f"Live Portfolio Value Trend ({trend_range})",
+        xaxis_title="Time",
+        yaxis_title="Portfolio Value ($)",
+        height=420,
+        margin=dict(l=20, r=20, t=45, b=20),
+        showlegend=False,
+    )
+    account_fig.update_yaxes(tickprefix="$")
+    st.plotly_chart(account_fig, use_container_width=True)

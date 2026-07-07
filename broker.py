@@ -22,6 +22,9 @@ class BaseBroker:
     def submit_exit_order(self, symbol, qty):
         raise NotImplementedError()
 
+    def get_open_exit_order_symbols(self):
+        return set()
+
 
 class AlpacaBroker(BaseBroker):
     def __init__(self, api_key, secret_key):
@@ -54,19 +57,32 @@ class AlpacaBroker(BaseBroker):
         from alpaca.trading.enums import OrderSide, TimeInForce
         from alpaca.trading.requests import MarketOrderRequest
 
-        # Exit orders use OPG (at open) when market is closed, DAY during open hours.
-        # This avoids overnight expiry while still routing immediate exits intraday.
         try:
             market_clock = self.get_clock()
             if not market_clock or not getattr(market_clock, 'is_open', False):
-                time_in_force = TimeInForce.OPG  # Next open
+                time_in_force = TimeInForce.OPG
             else:
-                time_in_force = TimeInForce.DAY  # Regular market hours
-        except:
+                time_in_force = TimeInForce.DAY
+        except Exception:
             time_in_force = TimeInForce.DAY
-        
+
         req = MarketOrderRequest(symbol=symbol, qty=round(float(qty), 4), side=OrderSide.SELL, time_in_force=time_in_force)
         return self.client.submit_order(req)
+
+    def get_open_exit_order_symbols(self):
+        from alpaca.trading.enums import OrderSide, QueryOrderStatus
+        from alpaca.trading.requests import GetOrdersRequest
+
+        try:
+            request = GetOrdersRequest(status=QueryOrderStatus.OPEN, side=OrderSide.SELL)
+            open_orders = self.client.get_orders(filter=request) or []
+            return {
+                str(getattr(order, "symbol", "")).upper()
+                for order in open_orders
+                if getattr(order, "symbol", None)
+            }
+        except Exception:
+            return set()
 
 
 class RobinhoodBroker(BaseBroker):
@@ -145,6 +161,9 @@ class RobinhoodBroker(BaseBroker):
 
     def submit_exit_order(self, symbol, qty):
         return self.rh.orders.order_sell_market(symbol, int(float(qty)), timeInForce="gfd", extendedHours=False)
+
+    def get_open_exit_order_symbols(self):
+        return set()
 
 
 def create_broker(api_key, secret_key):

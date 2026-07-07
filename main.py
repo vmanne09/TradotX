@@ -34,7 +34,7 @@ WEEKLY_STATE = {
     "start_equity": None,
 }
 
-POSITION_STATE = {}  # Format: {symbol: {peak_price, entry_time_minutes_ago}}
+POSITION_STATE = {}
 
 def log_bot_activity(message_text):
     safe_text = ''.join(ch for ch in message_text if ord(ch) < 128)
@@ -111,6 +111,7 @@ def run_trading_strategy_cycle():
     try:
         cur = conn.cursor()
         open_position_qty_map = get_open_position_qty_map()
+        pending_exit_symbols = trading_broker.get_open_exit_order_symbols()
         open_position_count = len(open_position_qty_map)
         account_info = trading_broker.get_account()
         market_clock = trading_broker.get_clock()
@@ -149,21 +150,38 @@ def run_trading_strategy_cycle():
                 avg_entry = float(position_info.get("avg_entry", 0.0) or 0.0)
                 symbol_regime = indicators.detect_market_regime(df)
                 if held_qty > 0:
-                    state = POSITION_STATE.setdefault(symbol, {})
+                    if symbol in pending_exit_symbols:
+                        log_bot_activity(f"⏳ Exit already pending for {symbol}; skipping duplicate sell submission this cycle.")
+                        continue
+
+                    state = POSITION_STATE.setdefault(symbol, {"entry_time": datetime.now()})
+                    if "entry_time" not in state or not isinstance(state.get("entry_time"), datetime):
+                        state["entry_time"] = datetime.now()
+
                     peak_price = max(float(state.get("peak_price", current_price) or current_price), current_price)
                     state["peak_price"] = peak_price
 
-                    # Hard max-hold time stop (5+ hours held = force exit if lossy or signal fires)
-                    hold_minutes = state.get("hold_minutes", 0)
-                    force_exit_by_time = hold_minutes >= (config.MAX_HOLD_DAYS * 24 * 60)  # ~5 days -> ~7200 min
+                    held_minutes = (datetime.now() - state["entry_time"]).total_seconds() / 60.0
+                    max_hold_minutes = float(config.MAX_HOLD_DAYS) * 24.0 * 60.0
+                    force_exit_by_time = held_minutes >= max_hold_minutes
+
                     if force_exit_by_time and (current_price < avg_entry or indicators.is_exit_setup(df, regime=symbol_regime, risk_mode=risk_mode)):
-                        log_bot_activity(f"⏰ HARD STOP (max-hold exceeded): {symbol} forced exit after {hold_minutes}min hold.")
-                        if engine.can_execute_exit_order(account_info, market_clock):
-                            exit_order = trading_broker.submit_exit_order(symbol, held_qty)
-                            open_position_qty_map[symbol] = {"qty": 0.0, "avg_entry": 0.0}
-                            POSITION_STATE.pop(symbol, None)
-                            open_position_count = max(0, open_position_count - 1)
-                            log_bot_activity(f"✅ HARD EXIT: {symbol} sold {held_qty:g} shares at ${current_price:,.2f}")
+                        if not engine.can_execute_exit_order(account_info, market_clock):
+                            log_bot_activity(f"🛑 Hard-stop exit blocked for {symbol} at ${current_price:,.2f}.")
+                            continue
+
+                        if not config.ENABLE_LIVE_TRADING:
+                            log_bot_activity(f"🧪 Paper-safe mode active. Hard-stop exit queued for {symbol}, but live order routing is disabled.")
+                            continue
+
+                        exit_order = trading_broker.submit_exit_order(symbol, held_qty)
+                        pending_exit_symbols.add(symbol)
+                        open_position_qty_map[symbol] = {"qty": 0.0, "avg_entry": 0.0}
+                        POSITION_STATE.pop(symbol, None)
+                        open_position_count = max(0, open_position_count - 1)
+                        log_bot_activity(
+                            f"⏱️ HARD EXIT: {symbol} sold {held_qty:g} shares after {held_minutes:.0f}m hold | order_id={getattr(exit_order, 'id', 'N/A')}"
+                        )
                         continue
 
                     if indicators.should_hold_for_profit_run(
@@ -190,6 +208,7 @@ def run_trading_strategy_cycle():
                             continue
 
                         exit_order = trading_broker.submit_exit_order(symbol, held_qty)
+                        pending_exit_symbols.add(symbol)
                         open_position_qty_map[symbol] = {"qty": 0.0, "avg_entry": 0.0}
                         POSITION_STATE.pop(symbol, None)
                         open_position_count = max(0, open_position_count - 1)
@@ -197,11 +216,6 @@ def run_trading_strategy_cycle():
                             f"✅ EXIT TRIGGERED: {symbol} sold {held_qty:g} shares at signal price ${current_price:,.2f} | order_id={getattr(exit_order, 'id', 'N/A')}"
                         )
                     continue
-                else:
-                    # Track hold time for positions
-                    if symbol in POSITION_STATE:
-                        state = POSITION_STATE[symbol]
-                        state["hold_minutes"] = state.get("hold_minutes", 0) + 1  # Increment every cycle (~30s per cycle)
 
                 if not can_open_entries:
                     log_bot_activity(f"🧯 Entry skipped for {symbol}: {weekly_guard_reason}.")
@@ -233,7 +247,7 @@ def run_trading_strategy_cycle():
 
                 open_position_count += 1
                 open_position_qty_map[symbol] = {"qty": float(submitted_order.qty or 0), "avg_entry": current_price}
-                POSITION_STATE[symbol] = {"peak_price": current_price, "hold_minutes": 0}
+                POSITION_STATE[symbol] = {"peak_price": current_price, "entry_time": datetime.now()}
 
                 take_profit = getattr(submitted_order, 'take_profit', None)
                 stop_loss = getattr(submitted_order, 'stop_loss', None)
@@ -250,7 +264,11 @@ def run_trading_strategy_cycle():
                 )
 
             except Exception as e:
-                log_bot_activity(f"⚠️ Error parsing market tape for {symbol}: {e}")
+                error_text = str(e)
+                if "insufficient buying power" in error_text.lower():
+                    log_bot_activity(f"🧯 Entry rejected for {symbol}: insufficient buying power.")
+                else:
+                    log_bot_activity(f"⚠️ Error parsing market tape for {symbol}: {e}")
 
         conn.commit()
     finally:

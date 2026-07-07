@@ -35,19 +35,15 @@ def can_open_new_position(open_position_count: int) -> bool:
 
 
 def can_execute_exit_order(account_info, market_clock=None) -> bool:
-    """Return True when account is eligible to EXIT (less strict than entry compliance).
-    Exit priority: always allow market-hours sells unless trading_blocked/account_blocked.
-    For exits, we ignore ENFORCE_MARKET_HOURS because exits can execute at next market open (OPG).
-    """
-    trading_blocked = getattr(account_info, "trading_blocked", False)
-    account_blocked = getattr(account_info, "account_blocked", False)
-    trade_suspended = getattr(account_info, "trade_suspended_by_user", False)
-    
-    if trading_blocked or account_blocked or trade_suspended:
+    """Return True when account is eligible to EXIT (less strict than entry compliance)."""
+    if getattr(account_info, "trading_blocked", False):
+        return False
+    if getattr(account_info, "account_blocked", False):
+        return False
+    if getattr(account_info, "trade_suspended_by_user", False):
         return False
 
-    # For exits: IGNORE market hours check - allow placing exit orders anytime
-    # They'll execute at the next market open using TimeInForce.OPG
+    # Exits are risk-reducing and should not be blocked by PDT or market-hours entry rules.
     return True
 
 
@@ -61,10 +57,13 @@ def calculate_order_plan(symbol: str, current_price: float, atr: float, account_
         print(f"[TRADOTX COMPLIANCE] Defensively blocked execution on {symbol_upper} for safety.")
         return None
 
-    available_cash = float(account_info.cash)
+    cash = float(getattr(account_info, "cash", 0) or 0)
+    buying_power = float(getattr(account_info, "buying_power", cash) or cash)
     equity = float(getattr(account_info, "equity", config.BASE_CAPITAL) or config.BASE_CAPITAL)
 
-    budget_by_cash = available_cash * config.ENTRY_BUDGET_FRACTION
+    # Size entries from spendable buying power, not raw cash (raw cash can be inflated by short proceeds).
+    spendable_capital = max(0.0, min(cash if cash > 0 else buying_power, buying_power))
+    budget_by_cash = spendable_capital * config.ENTRY_BUDGET_FRACTION
     budget_by_symbol_limit = equity * config.MAX_SYMBOL_EXPOSURE_PCT
     investment_budget = min(budget_by_cash, budget_by_symbol_limit)
     if investment_budget < config.MIN_ENTRY_BUDGET_DOLLARS:
