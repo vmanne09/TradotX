@@ -154,12 +154,57 @@ def run_trading_strategy_cycle():
                         log_bot_activity(f"⏳ Exit already pending for {symbol}; skipping duplicate sell submission this cycle.")
                         continue
 
-                    state = POSITION_STATE.setdefault(symbol, {"entry_time": datetime.now()})
+                    state = POSITION_STATE.setdefault(symbol, {"entry_time": datetime.now(), "breakeven_armed": False})
                     if "entry_time" not in state or not isinstance(state.get("entry_time"), datetime):
                         state["entry_time"] = datetime.now()
+                    if "breakeven_armed" not in state:
+                        state["breakeven_armed"] = False
 
                     peak_price = max(float(state.get("peak_price", current_price) or current_price), current_price)
                     state["peak_price"] = peak_price
+
+                    breakeven_trigger_price = avg_entry * (1.0 + float(config.EXIT_BREAKEVEN_TRIGGER_PCT))
+                    initial_stop_price = avg_entry * (1.0 - float(config.EXIT_INITIAL_STOP_PCT))
+                    if peak_price >= breakeven_trigger_price:
+                        state["breakeven_armed"] = True
+
+                    if current_price <= initial_stop_price:
+                        if not engine.can_execute_exit_order(account_info, market_clock):
+                            log_bot_activity(f"🛑 Initial stop exit blocked for {symbol} at ${current_price:,.2f}.")
+                            continue
+
+                        if not config.ENABLE_LIVE_TRADING:
+                            log_bot_activity(f"🧪 Paper-safe mode active. Initial stop exit queued for {symbol}, but live order routing is disabled.")
+                            continue
+
+                        exit_order = trading_broker.submit_exit_order(symbol, held_qty)
+                        pending_exit_symbols.add(symbol)
+                        open_position_qty_map[symbol] = {"qty": 0.0, "avg_entry": 0.0}
+                        POSITION_STATE.pop(symbol, None)
+                        open_position_count = max(0, open_position_count - 1)
+                        log_bot_activity(
+                            f"🛡️ INITIAL STOP: {symbol} sold {held_qty:g} shares at ${current_price:,.2f} | order_id={getattr(exit_order, 'id', 'N/A')}"
+                        )
+                        continue
+
+                    if state.get("breakeven_armed", False) and current_price <= avg_entry:
+                        if not engine.can_execute_exit_order(account_info, market_clock):
+                            log_bot_activity(f"🛑 Breakeven exit blocked for {symbol} at ${current_price:,.2f}.")
+                            continue
+
+                        if not config.ENABLE_LIVE_TRADING:
+                            log_bot_activity(f"🧪 Paper-safe mode active. Breakeven exit queued for {symbol}, but live order routing is disabled.")
+                            continue
+
+                        exit_order = trading_broker.submit_exit_order(symbol, held_qty)
+                        pending_exit_symbols.add(symbol)
+                        open_position_qty_map[symbol] = {"qty": 0.0, "avg_entry": 0.0}
+                        POSITION_STATE.pop(symbol, None)
+                        open_position_count = max(0, open_position_count - 1)
+                        log_bot_activity(
+                            f"🎯 BREAKEVEN EXIT: {symbol} sold {held_qty:g} shares at ${current_price:,.2f} after +{float(config.EXIT_BREAKEVEN_TRIGGER_PCT) * 100:.0f}% trigger | order_id={getattr(exit_order, 'id', 'N/A')}"
+                        )
+                        continue
 
                     held_minutes = (datetime.now() - state["entry_time"]).total_seconds() / 60.0
                     max_hold_minutes = float(config.MAX_HOLD_DAYS) * 24.0 * 60.0
@@ -247,7 +292,7 @@ def run_trading_strategy_cycle():
 
                 open_position_count += 1
                 open_position_qty_map[symbol] = {"qty": float(submitted_order.qty or 0), "avg_entry": current_price}
-                POSITION_STATE[symbol] = {"peak_price": current_price, "entry_time": datetime.now()}
+                POSITION_STATE[symbol] = {"peak_price": current_price, "entry_time": datetime.now(), "breakeven_armed": False}
 
                 take_profit = getattr(submitted_order, 'take_profit', None)
                 stop_loss = getattr(submitted_order, 'stop_loss', None)
@@ -279,6 +324,10 @@ def run_trading_strategy_cycle():
 if __name__ == "__main__":
     database.initialize_database()
     print("TradotX Backend Trading Loop Engine Initialized Successfully!")
+    if config.EXIT_VALIDATION_MODE:
+        log_bot_activity(
+            f"🧪 Exit validation cycle armed for {config.EXIT_VALIDATION_DAYS} days: 3% stop, breakeven at +3%, 10% target."
+        )
     log_bot_activity("Compliant IEX Live Engine Online. Shared database telemetry broadcasting active.")
     while True:
         run_trading_strategy_cycle()

@@ -96,6 +96,13 @@ BLOCK_NEW_ENTRIES_AFTER_DRAWDOWN = os.getenv("TRADOTX_BLOCK_NEW_ENTRIES_AFTER_DR
 DEFENSIVE_MODE_TRIGGER_PCT = float(os.getenv("TRADOTX_DEFENSIVE_MODE_TRIGGER_PCT", "0.40"))
 MAX_HOLD_DAYS = int(os.getenv("TRADOTX_MAX_HOLD_DAYS", "5"))
 
+# Exit validation cycle: 3% initial stop, move to breakeven after +3%, target 10%.
+EXIT_VALIDATION_MODE = os.getenv("TRADOTX_EXIT_VALIDATION_MODE", "true").strip().lower() == "true"
+EXIT_VALIDATION_DAYS = int(os.getenv("TRADOTX_EXIT_VALIDATION_DAYS", "5"))
+EXIT_INITIAL_STOP_PCT = float(os.getenv("TRADOTX_EXIT_INITIAL_STOP_PCT", "0.03"))
+EXIT_BREAKEVEN_TRIGGER_PCT = float(os.getenv("TRADOTX_EXIT_BREAKEVEN_TRIGGER_PCT", "0.03"))
+EXIT_TAKE_PROFIT_PCT = float(os.getenv("TRADOTX_EXIT_TAKE_PROFIT_PCT", "0.10"))
+
 # Let winners run after hitting target while protecting gains.
 ALLOW_PROFIT_RUN_AFTER_TARGET = os.getenv("TRADOTX_ALLOW_PROFIT_RUN_AFTER_TARGET", "true").strip().lower() == "true"
 PROFIT_RUN_TARGET_PCT = float(os.getenv("TRADOTX_PROFIT_RUN_TARGET_PCT", "0.05"))

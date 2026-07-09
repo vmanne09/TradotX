@@ -70,9 +70,8 @@ def calculate_order_plan(symbol: str, current_price: float, atr: float, account_
         print(f"[RISK MANAGER] Balance pool too low to deploy a ${config.MIN_ENTRY_BUDGET_DOLLARS:,.2f} minimum entry budget.")
         return None
 
-    atr_floor = max(float(atr or 0.0), current_price * config.MIN_ATR_PCT)
-    stop_loss_price = current_price - (atr_floor * config.STOP_LOSS_ATR_MULTIPLIER)
-    take_profit_price = current_price + (atr_floor * config.TAKE_PROFIT_ATR_MULTIPLIER)
+    stop_loss_price = current_price * (1.0 - config.EXIT_INITIAL_STOP_PCT)
+    take_profit_price = current_price * (1.0 + config.EXIT_TAKE_PROFIT_PCT)
 
     capital_reference = equity
     if not config.COMPOUND_WITH_EQUITY:

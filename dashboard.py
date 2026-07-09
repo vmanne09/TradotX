@@ -632,7 +632,8 @@ with tab_portfolio:
             current_price = fetch_cached_market_price(ticker)
             
             est_entry = current_price * 0.982
-            est_stop, est_target = est_entry * 0.977, est_entry * 1.045
+            est_stop = est_entry * (1.0 - config.EXIT_INITIAL_STOP_PCT)
+            est_target = est_entry * (1.0 + config.EXIT_TAKE_PROFIT_PCT)
             
             # Check if this precise ticker is currently active in our live account directory map
             has_position = ticker in ACTIVE_POSITIONS_MAP
@@ -679,7 +680,7 @@ with tab_portfolio:
                     slider_value = min(max(slider_value, slider_min), slider_max)
 
                     st.slider(
-                        f"Stop (${est_stop:,.2f}) <- [Corridor] -> Target (${est_target:,.2f})",
+                        f"Validation Stop (${est_stop:,.2f}) <- [Corridor] -> Target (${est_target:,.2f})",
                         slider_min,
                         slider_max,
                         slider_value,

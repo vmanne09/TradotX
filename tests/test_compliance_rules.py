@@ -68,6 +68,30 @@ class ComplianceRulesTests(unittest.TestCase):
         finally:
             engine.config.MAX_OPEN_POSITIONS = original_limit
 
+    def test_calculate_order_plan_uses_validation_exit_levels(self):
+        account = SimpleNamespace(
+            equity="50000.00",
+            cash="50000.00",
+            buying_power="50000.00",
+            daytrade_count=0,
+            pattern_day_trader=False,
+            trading_blocked=False,
+            account_blocked=False,
+            trade_suspended_by_user=False,
+        )
+
+        plan = engine.calculate_order_plan(
+            symbol="AAPL",
+            current_price=100.0,
+            atr=2.0,
+            account_info=account,
+            market_clock=SimpleNamespace(is_open=True),
+        )
+
+        self.assertIsNotNone(plan)
+        self.assertAlmostEqual(plan["stop_loss"], round(100.0 * (1.0 - engine.config.EXIT_INITIAL_STOP_PCT), 2))
+        self.assertAlmostEqual(plan["take_profit"], round(100.0 * (1.0 + engine.config.EXIT_TAKE_PROFIT_PCT), 2))
+
 
 if __name__ == "__main__":
     unittest.main()
