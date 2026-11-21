@@ -7,3 +7,5 @@ optimizer_results.json
 optimizer_results_step1.json
 optimizer_results_full.json
 logs/
+data_cache/
+reports/

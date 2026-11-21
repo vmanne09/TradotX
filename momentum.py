@@ -8,8 +8,10 @@ Runs alongside the swing strategy with its own position cap and budget. Flow per
      the day high, using a marketable limit bracket order priced off a fresh quote.
 Every order logs quote age and decision-to-acknowledgement latency.
 """
+import json
 import sqlite3
 import time
+from pathlib import Path
 from datetime import datetime, time as dtime
 
 import config
@@ -67,6 +69,38 @@ def plan_order(ask: float, equity: float, buying_power: float):
     }
 
 
+class EVFilter:
+    """Looks up a setup's historical expected value from models/momentum_ev.json (built by
+    `python -m research.run momentum`). Reloads when the file changes. No model -> filter off."""
+
+    PATH = Path(__file__).resolve().parent / "models" / "momentum_ev.json"
+
+    def __init__(self):
+        self.model = None
+        self._mtime = None
+
+    def _load(self):
+        try:
+            mtime = self.PATH.stat().st_mtime
+        except OSError:
+            self.model = None
+            return
+        if mtime != self._mtime:
+            self.model = json.loads(self.PATH.read_text())
+            self._mtime = mtime
+
+    def check(self, gap: float, minutes: float):
+        """(allowed, ev, sample_size). ev is None when the filter is off."""
+        if not config.MOMENTUM_EV_FILTER:
+            return True, None, 0
+        self._load()
+        if not self.model:
+            return True, None, 0
+        from research.stats import model_ev
+        ev, n = model_ev(self.model, {"gap": gap, "minutes": minutes})
+        return ev >= config.MOMENTUM_MIN_EV_PCT, ev, n
+
+
 def ensure_tables():
     with sqlite3.connect(database.DB_NAME, timeout=30) as conn:
         conn.execute("""
@@ -97,6 +131,8 @@ class MomentumStrategy:
         self.watchlist = set(watchlist)
         self.shortlist = []
         self._last_scan = 0.0
+        self.ev_filter = EVFilter()
+        self._ev_skipped = set()
         ensure_tables()
 
     # ---------- state ----------
@@ -130,7 +166,7 @@ class MomentumStrategy:
 
         if not can_open_entries or not in_window(now_et, config.MOMENTUM_ENTRY_START, config.MOMENTUM_ENTRY_END):
             return
-        self._try_entries(account, today)
+        self._try_entries(account, today, now_et)
 
     def _scan(self, equity: float):
         self._last_scan = time.time()
@@ -143,7 +179,7 @@ class MomentumStrategy:
                  f"{s.get('passed')} passed filters. Top: {top}")
 
     # ---------- entries ----------
-    def _try_entries(self, account, today):
+    def _try_entries(self, account, today, now_et):
         rows_today = self._rows("trade_date=?", (today,))
         traded = {r["symbol"] for r in rows_today}
         active = [r for r in rows_today if r["status"] in ("pending", "open")]
@@ -167,6 +203,15 @@ class MomentumStrategy:
             if spread > config.MOMENTUM_MAX_SPREAD_PCT:
                 continue
 
+            gap = price / c.prev_close - 1
+            minutes = (now_et.hour * 60 + now_et.minute) - 570
+            allowed, ev, n = self.ev_filter.check(gap, minutes)
+            if not allowed:
+                if (today, c.symbol) not in self._ev_skipped:
+                    self._ev_skipped.add((today, c.symbol))
+                    self.log(f"EV filter skipped {c.symbol}: gap +{gap * 100:.1f}% at {minutes:.0f} min after open "
+                             f"has historical EV {ev * 100:+.2f}% (n={n}) < {config.MOMENTUM_MIN_EV_PCT * 100:.2f}%")
+                continue
             plan = plan_order(live["ask"], equity, buying_power)
             if plan is None:
                 continue

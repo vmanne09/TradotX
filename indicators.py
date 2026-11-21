@@ -159,3 +159,15 @@ def should_hold_for_profit_run(
     momentum_strong = rvol >= config.PROFIT_RUN_MIN_RVOL and current_price >= ema20 and rsi >= config.EXIT_RSI_MIN
     above_trailing = current_price > trailing_stop
     return momentum_strong and above_trailing
+
+def market_stress(spy_closes: pd.Series) -> tuple[bool, float, float]:
+    """(stressed, drawdown_from_60d_high, 20d_annualised_vol) from SPY daily closes up to the prior
+    close. Replay over 2 years: swing entries lost money in these conditions in both halves of the
+    history (geopolitical/macro shocks show up here first)."""
+    closes = spy_closes.dropna()
+    if len(closes) < 61:
+        return False, 0.0, 0.0
+    drawdown = float(closes.iloc[-1] / closes.iloc[-60:].max() - 1)
+    vol = float(closes.pct_change().iloc[-20:].std() * (252 ** 0.5))
+    stressed = drawdown <= -config.SWING_STRESS_DRAWDOWN_PCT or vol > config.SWING_STRESS_VOL
+    return stressed, drawdown, vol

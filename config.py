@@ -125,6 +125,11 @@ TARGET_WATCHLIST = [
     "JNJ", "UNH", "PFE", "MRK", "LLY", "ABBV", "TMO", "DHR", "BMY", "CVS"
 ]
 
+# Stress pause: no new swing entries while SPY is in a drawdown or volatile (validated by replay).
+SWING_STRESS_PAUSE = os.getenv("TRADOTX_SWING_STRESS_PAUSE", "true").strip().lower() == "true"
+SWING_STRESS_DRAWDOWN_PCT = float(os.getenv("TRADOTX_SWING_STRESS_DRAWDOWN_PCT", "0.05"))
+SWING_STRESS_VOL = float(os.getenv("TRADOTX_SWING_STRESS_VOL", "0.20"))
+
 # Main loop cadence.
 SWING_CYCLE_SEC = float(os.getenv("TRADOTX_SWING_CYCLE_SEC", "30"))
 # Daily bars don't change while the market is closed, so the swing scan slows right down.
@@ -172,6 +177,9 @@ MOMENTUM_BUDGET_FRACTION = float(os.getenv("TRADOTX_MOMENTUM_BUDGET_FRACTION", "
 MOMENTUM_STOP_PCT = float(os.getenv("TRADOTX_MOMENTUM_STOP_PCT", "0.02"))
 MOMENTUM_TAKE_PROFIT_PCT = float(os.getenv("TRADOTX_MOMENTUM_TAKE_PROFIT_PCT", "0.04"))
 MOMENTUM_BREAKEVEN_TRIGGER_PCT = float(os.getenv("TRADOTX_MOMENTUM_BREAKEVEN_TRIGGER_PCT", "0.02"))
+# Expected-value filter: skip setups whose historical bucket EV (models/momentum_ev.json) is below this.
+MOMENTUM_EV_FILTER = os.getenv("TRADOTX_MOMENTUM_EV_FILTER", "true").strip().lower() == "true"
+MOMENTUM_MIN_EV_PCT = float(os.getenv("TRADOTX_MOMENTUM_MIN_EV_PCT", "0.001"))  # +0.10% per trade after costs
 
 # 24/7 crypto breakout strategy (Alpaca crypto, USD pairs). Separate budget and daily brake.
 CRYPTO_ENABLED = os.getenv("TRADOTX_CRYPTO_ENABLED", "true").strip().lower() == "true"

@@ -121,6 +121,33 @@ def _execute_order_exit(symbol: str, qty: float, price: float, reason_tag: str,
     return True
 
 
+MARKET_STRESS = {"date": None, "stressed": False}
+
+
+def swing_stress_active() -> bool:
+    """Daily SPY stress check (cached per day): drawdown from the 60-day high or high volatility,
+    measured to the prior close."""
+    if not config.SWING_STRESS_PAUSE:
+        return False
+    today = datetime.now().date()
+    if MARKET_STRESS["date"] == today:
+        return MARKET_STRESS["stressed"]
+    try:
+        req = StockBarsRequest(symbol_or_symbols="SPY", timeframe=TimeFrame.Day,
+                               start=datetime.now() - timedelta(days=130))
+        bars = data_client.get_stock_bars(req).df
+        closes = bars.xs("SPY", level="symbol")["close"] if isinstance(bars.index, pd.MultiIndex) else bars["close"]
+        closes = closes[closes.index.tz_convert("America/New_York").date < today]  # prior closes only
+        stressed, dd, vol = indicators.market_stress(closes)
+    except Exception as exc:
+        log_bot_activity(f"Market stress check failed, entries allowed: {exc}")
+        return False
+    MARKET_STRESS.update(date=today, stressed=stressed)
+    state = "ON: no new swing entries" if stressed else "off"
+    log_bot_activity(f"Stress pause {state} (SPY {dd * 100:+.1f}% from 60-day high, 20-day vol {vol * 100:.0f}%)")
+    return stressed
+
+
 def fetch_historical_bars(symbols: list[str]) -> dict[str, pd.DataFrame]:
     """Batch-fetch market data across target symbols to minimize API roundtrips."""
     lookback = datetime.now() - timedelta(days=120)
@@ -160,6 +187,8 @@ def run_trading_strategy_cycle():
     market_clock = trading_broker.get_clock()
     
     can_open_entries, guard_reason, risk_mode = evaluate_weekly_governor(account_info)
+    if can_open_entries and swing_stress_active():
+        can_open_entries = False
     bars_data = fetch_historical_bars(TARGET_WATCHLIST)
     open_position_count = sum(1 for p in open_pos_map.values() if p.get("qty", 0) > 0)
 
