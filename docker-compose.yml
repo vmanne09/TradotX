@@ -10,28 +10,3 @@ services:
     env_file: .env
     command: python main.py
     restart: always
-
-  order-listener:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: tradotx_listener
-    volumes:
-      - .:/app
-      - /.venv/
-    command: python listener.py
-    restart: always
-
-  dashboard:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: tradotx_dashboard
-    volumes:
-      - .:/app
-      - /.venv/
-    ports:
-      # FIXED: Explicitly binds to 0.0.0.0 on the host machine to route incoming Wi-Fi traffic
-      - "0.0.0.0:8501:8501"
-    command: ["python", "-m", "streamlit", "run", "dashboard.py", "--server.port=8501", "--server.address=0.0.0.0", "--server.fileWatcherType=poll"]
-    restart: always

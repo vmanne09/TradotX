@@ -117,6 +117,48 @@ ENFORCE_MARKET_HOURS = os.getenv("TRADOTX_ENFORCE_MARKET_HOURS", "true").strip()
 ENABLE_DASHBOARD_AUTH = os.getenv("TRADOTX_ENABLE_DASHBOARD_AUTH", "false").strip().lower() == "true"
 DASHBOARD_PASSWORD_HASH = os.getenv("TRADOTX_DASHBOARD_PASSWORD_HASH", "")
 
+# Main loop cadence.
+SWING_CYCLE_SEC = float(os.getenv("TRADOTX_SWING_CYCLE_SEC", "30"))
+
+# Market data feed: "iex" (free) or "sip" (Algo Trader Plus, full market).
+DATA_FEED = os.getenv("TRADOTX_DATA_FEED", "iex").strip().lower()
+if DATA_FEED not in {"iex", "sip"}:
+    raise ValueError("[CRITICAL] TRADOTX_DATA_FEED must be 'iex' or 'sip'.")
+# Share of US volume IEX prints; used to estimate full-market volume from IEX bars.
+IEX_VOLUME_SHARE = float(os.getenv("TRADOTX_IEX_VOLUME_SHARE", "0.025"))
+
+# Market-wide momentum (top gainers) strategy, runs alongside the swing strategy.
+MOMENTUM_ENABLED = os.getenv("TRADOTX_MOMENTUM_ENABLED", "true").strip().lower() == "true"
+MOMENTUM_TICK_SEC = float(os.getenv("TRADOTX_MOMENTUM_TICK_SEC", "3"))
+MOMENTUM_SCAN_INTERVAL_SEC = float(os.getenv("TRADOTX_MOMENTUM_SCAN_INTERVAL_SEC", "30"))
+MOMENTUM_ENTRY_START = os.getenv("TRADOTX_MOMENTUM_ENTRY_START", "09:32")  # ET
+MOMENTUM_ENTRY_END = os.getenv("TRADOTX_MOMENTUM_ENTRY_END", "11:00")  # ET
+MOMENTUM_FLATTEN_AT = os.getenv("TRADOTX_MOMENTUM_FLATTEN_AT", "15:50")  # ET
+# Filters
+MOMENTUM_MIN_PRICE = float(os.getenv("TRADOTX_MOMENTUM_MIN_PRICE", "2"))
+MOMENTUM_MAX_PRICE = float(os.getenv("TRADOTX_MOMENTUM_MAX_PRICE", "200"))
+MOMENTUM_MAX_PRICE_EQUITY_PCT = float(os.getenv("TRADOTX_MOMENTUM_MAX_PRICE_EQUITY_PCT", "0.20"))
+MOMENTUM_MIN_GAP_PCT = float(os.getenv("TRADOTX_MOMENTUM_MIN_GAP_PCT", "0.04"))
+MOMENTUM_MAX_GAP_PCT = float(os.getenv("TRADOTX_MOMENTUM_MAX_GAP_PCT", "0.40"))
+MOMENTUM_MIN_DOLLAR_VOLUME = float(os.getenv("TRADOTX_MOMENTUM_MIN_DOLLAR_VOLUME", "1000000"))
+MOMENTUM_MIN_SHARE_VOLUME = float(os.getenv("TRADOTX_MOMENTUM_MIN_SHARE_VOLUME", "100000"))
+MOMENTUM_MAX_SPREAD_PCT = float(os.getenv("TRADOTX_MOMENTUM_MAX_SPREAD_PCT", "0.005"))
+MOMENTUM_ALLOW_ETFS = os.getenv("TRADOTX_MOMENTUM_ALLOW_ETFS", "false").strip().lower() == "true"
+# Entry confirmation
+MOMENTUM_REQUIRE_ABOVE_VWAP = os.getenv("TRADOTX_MOMENTUM_REQUIRE_ABOVE_VWAP", "true").strip().lower() == "true"
+MOMENTUM_MAX_PULLBACK_FROM_HIGH_PCT = float(os.getenv("TRADOTX_MOMENTUM_MAX_PULLBACK_FROM_HIGH_PCT", "0.01"))
+MOMENTUM_STREAM_SYMBOLS = int(os.getenv("TRADOTX_MOMENTUM_STREAM_SYMBOLS", "25"))
+MOMENTUM_MAX_QUOTE_AGE_SEC = float(os.getenv("TRADOTX_MOMENTUM_MAX_QUOTE_AGE_SEC", "3"))
+# Orders and risk
+MOMENTUM_LIMIT_BUFFER_PCT = float(os.getenv("TRADOTX_MOMENTUM_LIMIT_BUFFER_PCT", "0.002"))
+MOMENTUM_ORDER_TIMEOUT_SEC = float(os.getenv("TRADOTX_MOMENTUM_ORDER_TIMEOUT_SEC", "5"))
+MOMENTUM_MAX_POSITIONS = int(os.getenv("TRADOTX_MOMENTUM_MAX_POSITIONS", "2"))
+MOMENTUM_MAX_TRADES_PER_DAY = int(os.getenv("TRADOTX_MOMENTUM_MAX_TRADES_PER_DAY", "4"))
+MOMENTUM_BUDGET_FRACTION = float(os.getenv("TRADOTX_MOMENTUM_BUDGET_FRACTION", "0.25"))
+MOMENTUM_STOP_PCT = float(os.getenv("TRADOTX_MOMENTUM_STOP_PCT", "0.02"))
+MOMENTUM_TAKE_PROFIT_PCT = float(os.getenv("TRADOTX_MOMENTUM_TAKE_PROFIT_PCT", "0.04"))
+MOMENTUM_BREAKEVEN_TRIGGER_PCT = float(os.getenv("TRADOTX_MOMENTUM_BREAKEVEN_TRIGGER_PCT", "0.02"))
+
 if ENTRY_RSI_MIN >= ENTRY_RSI_MAX:
     raise ValueError("[CRITICAL] TRADOTX_ENTRY_RSI_MIN must be lower than TRADOTX_ENTRY_RSI_MAX.")
 if MAX_HOLD_DAYS < 1:

@@ -1,8 +1,6 @@
 import sqlite3
 import time
-import datetime as dt
-from datetime import datetime
-
+from datetime import datetime, timedelta
 import pandas as pd
 
 import broker
@@ -14,7 +12,7 @@ from alpaca.data.historical import StockHistoricalDataClient
 from alpaca.data.requests import StockBarsRequest
 from alpaca.data.timeframe import TimeFrame
 
-# 1. System Authority Ingestion Matrix
+# --- Configuration & Client Initialization ---
 ALPACA_API_KEY = config.API_KEY
 ALPACA_SECRET_KEY = config.SECRET_KEY
 
@@ -27,6 +25,7 @@ TARGET_WATCHLIST = [
     "XOM", "CVX", "COP", "EOG", "SLB", "OXY", "PSX", "MPC", "KMI", "PXD",
     "JNJ", "UNH", "PFE", "MRK", "LLY", "ABBV", "TMO", "DHR", "BMY", "CVS"
 ]
+
 DB_NAME = database.DB_NAME
 
 WEEKLY_STATE = {
@@ -36,24 +35,26 @@ WEEKLY_STATE = {
 
 POSITION_STATE = {}
 
-def log_bot_activity(message_text):
+
+def log_bot_activity(message_text: str):
+    """Sanitize and persist activity logs to SQLite and console."""
     safe_text = ''.join(ch for ch in message_text if ord(ch) < 128)
-    conn = sqlite3.connect(DB_NAME, timeout=30)
     try:
-        cur = conn.cursor()
-        t_stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        cur.execute("INSERT INTO bot_logs (timestamp, message) VALUES (?, ?)", (t_stamp, safe_text))
-        cur.execute("DELETE FROM bot_logs WHERE id NOT IN (SELECT id FROM bot_logs ORDER BY id DESC LIMIT 50)")
-        conn.commit()
-    finally:
-        conn.close()
-    print(f"[Dashboard Sync Log] {safe_text}")
+        with sqlite3.connect(DB_NAME, timeout=30) as conn:
+            cur = conn.cursor()
+            t_stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            cur.execute("INSERT INTO bot_logs (timestamp, message) VALUES (?, ?)", (t_stamp, safe_text))
+            cur.execute("DELETE FROM bot_logs WHERE id NOT IN (SELECT id FROM bot_logs ORDER BY id DESC LIMIT 50)")
+    except Exception as exc:
+        print(f"[Log Write Error] {exc}")
+    print(f"[TradotX Pulse] {safe_text}")
 
 
-def get_open_position_qty_map():
+def get_open_position_qty_map() -> dict:
+    """Fetch active portfolio positions from broker."""
     qty_map = {}
     try:
-        positions = trading_broker.get_all_positions()
+        positions = trading_broker.get_all_positions() or []
         for pos in positions:
             symbol = str(getattr(pos, 'symbol', '')).upper()
             qty = abs(float(getattr(pos, 'qty', 0) or 0))
@@ -65,18 +66,14 @@ def get_open_position_qty_map():
     return qty_map
 
 
-def _current_week_key(now_dt: datetime) -> str:
-    year, week_num, _ = now_dt.isocalendar()
-    return f"{year}-W{week_num:02d}"
-
-
-def evaluate_weekly_governor(account_info):
-    """Return (allow_new_entries, reason_text, risk_mode) based on weekly P&L guardrails."""
+def evaluate_weekly_governor(account_info) -> tuple[bool, str, str]:
+    """Halt trading or enter defensive mode if weekly risk parameters are breached."""
     if not config.ENABLE_WEEKLY_GOVERNOR:
-        return True, "weekly-governor-disabled", "normal"
+        return True, "governor-disabled", "normal"
 
     now = datetime.now()
-    week_key = _current_week_key(now)
+    year, week_num, _ = now.isocalendar()
+    week_key = f"{year}-W{week_num:02d}"
     equity = float(getattr(account_info, "equity", config.BASE_CAPITAL) or config.BASE_CAPITAL)
 
     if WEEKLY_STATE["week_key"] != week_key or WEEKLY_STATE["start_equity"] is None:
@@ -84,251 +81,272 @@ def evaluate_weekly_governor(account_info):
         WEEKLY_STATE["start_equity"] = equity
         return True, "weekly-reset", "normal"
 
-    start_equity = float(WEEKLY_STATE["start_equity"] or equity)
+    start_equity = float(WEEKLY_STATE["start_equity"])
     weekly_pnl = equity - start_equity
 
-    capital_reference = equity if config.COMPOUND_WITH_EQUITY else config.BASE_CAPITAL
-    target_weekly_pnl = capital_reference * config.TARGET_WEEKLY_RETURN_PCT * config.WEEKLY_PROFIT_LOCK_MULTIPLIER
-    max_weekly_drawdown = capital_reference * config.MAX_WEEKLY_DRAWDOWN_PCT
+    capital_ref = equity if config.COMPOUND_WITH_EQUITY else config.BASE_CAPITAL
+    target_weekly_pnl = capital_ref * config.TARGET_WEEKLY_RETURN_PCT * config.WEEKLY_PROFIT_LOCK_MULTIPLIER
+    max_weekly_drawdown = capital_ref * config.MAX_WEEKLY_DRAWDOWN_PCT
 
     if config.BLOCK_NEW_ENTRIES_AFTER_PROFIT_LOCK and weekly_pnl >= target_weekly_pnl:
-        return False, f"weekly-profit-lock active (+${weekly_pnl:,.2f})", "locked"
+        return False, f"profit-locked (+${weekly_pnl:,.2f})", "locked"
 
     if config.BLOCK_NEW_ENTRIES_AFTER_DRAWDOWN and weekly_pnl <= -max_weekly_drawdown:
-        return False, f"weekly-drawdown-brake active (${weekly_pnl:,.2f})", "locked"
+        return False, f"drawdown-brake active (-${abs(weekly_pnl):,.2f})", "locked"
 
     defensive_trigger = -target_weekly_pnl * config.DEFENSIVE_MODE_TRIGGER_PCT
     if weekly_pnl <= defensive_trigger:
         return True, f"defensive-mode active (${weekly_pnl:,.2f})", "defensive"
 
-    return True, "within-weekly-risk-band", "normal"
+    return True, "within-risk-limits", "normal"
+
+
+def _execute_order_exit(symbol: str, qty: float, price: float, reason_tag: str, 
+                         account_info, market_clock, pending_exits: set, pos_map: dict) -> bool:
+    """Consolidated single-exit pipeline eliminating duplicate boilerplate blocks."""
+    if not engine.can_execute_exit_order(account_info, market_clock):
+        log_bot_activity(f"🛑 Exit order blocked by compliance/market clock for {symbol} at ${price:,.2f}.")
+        return False
+
+    if not config.ENABLE_LIVE_TRADING:
+        log_bot_activity(f"🧪 [Paper-Safe] Exit condition matched ({reason_tag}) for {symbol} at ${price:,.2f}. Live routing paused.")
+        return False
+
+    order = trading_broker.submit_exit_order(symbol, qty)
+    pending_exits.add(symbol)
+    pos_map[symbol] = {"qty": 0.0, "avg_entry": 0.0}
+    POSITION_STATE.pop(symbol, None)
+    
+    order_id = getattr(order, 'id', 'N/A')
+    log_bot_activity(f"{reason_tag}: {symbol} exited {qty:g} shares at ${price:,.2f} | order_id={order_id}")
+    return True
+
+
+def fetch_historical_bars(symbols: list[str]) -> dict[str, pd.DataFrame]:
+    """Batch-fetch market data across target symbols to minimize API roundtrips."""
+    lookback = datetime.now() - timedelta(days=120)
+    data_map = {}
+    
+    try:
+        req = StockBarsRequest(symbol_or_symbols=symbols, timeframe=TimeFrame.Day, start=lookback)
+        bars = data_client.get_stock_bars(req)
+        
+        if bars.df.empty:
+            return {}
+
+        is_multi_symbol = isinstance(bars.df.index, pd.MultiIndex) and 'symbol' in bars.df.index.names
+        for sym in symbols:
+            try:
+                if is_multi_symbol:
+                    if sym in bars.df.index.get_level_values('symbol').unique():
+                        data_map[sym] = bars.df.xs(sym, level='symbol').copy()
+                else:
+                    data_map[sym] = bars.df.copy()
+            except KeyError:
+                continue
+    except Exception as exc:
+        log_bot_activity(f"⚠️ Error batching market tape: {exc}")
+        
+    return data_map
+
 
 def run_trading_strategy_cycle():
-    timestamp_now = datetime.now().strftime('%H:%M:%S')
-    log_bot_activity(f"🔄 Strategy Evaluation Pulse Started across {len(TARGET_WATCHLIST)} target tickers.")
+    """Main strategy execution loop."""
+    time_str = datetime.now().strftime('%H:%M:%S')
+    log_bot_activity(f"🔄 Strategy Evaluation Pulse Started ({len(TARGET_WATCHLIST)} symbols)")
 
-    conn = sqlite3.connect(DB_NAME, timeout=30)
-    try:
+    open_pos_map = get_open_position_qty_map()
+    pending_exit_symbols = trading_broker.get_open_exit_order_symbols()
+    account_info = trading_broker.get_account()
+    market_clock = trading_broker.get_clock()
+    
+    can_open_entries, guard_reason, risk_mode = evaluate_weekly_governor(account_info)
+    bars_data = fetch_historical_bars(TARGET_WATCHLIST)
+    open_position_count = sum(1 for p in open_pos_map.values() if p.get("qty", 0) > 0)
+
+    with sqlite3.connect(DB_NAME, timeout=30) as conn:
         cur = conn.cursor()
-        open_position_qty_map = get_open_position_qty_map()
-        pending_exit_symbols = trading_broker.get_open_exit_order_symbols()
-        open_position_count = len(open_position_qty_map)
-        account_info = trading_broker.get_account()
-        market_clock = trading_broker.get_clock()
-        can_open_entries, weekly_guard_reason, risk_mode = evaluate_weekly_governor(account_info)
-
-        lookback = datetime.now() - dt.timedelta(days=120)
 
         for symbol in TARGET_WATCHLIST:
+            df = bars_data.get(symbol)
+            if df is None or df.empty:
+                continue
+
             try:
-                bars_request = StockBarsRequest(symbol_or_symbols=symbol, timeframe=TimeFrame.Day, start=lookback)
-                bars = data_client.get_stock_bars(bars_request)
-
-                if isinstance(bars.df.index, pd.MultiIndex) and 'symbol' in bars.df.index.names:
-                    if symbol not in bars.df.index.get_level_values('symbol').unique():
-                        continue
-                    df = bars.df.xs(symbol, level='symbol').copy()
-                else:
-                    df = bars.df.copy()
-
-                if df.empty:
-                    continue
                 df = indicators.calculate_technical_indicators(df)
-
                 current_price = float(df.iloc[-1]['close'])
                 atr = float(df.iloc[-1].get('atr', 0.0) or 0.0)
+                symbol_regime = indicators.detect_market_regime(df)
 
+                # Persist live quote
                 cur.execute("""
                     INSERT INTO live_prices (symbol, price, last_update)
                     VALUES (?, ?, ?)
                     ON CONFLICT(symbol) DO UPDATE SET price=excluded.price, last_update=excluded.last_update
-                """, (symbol, current_price, timestamp_now))
-                conn.commit()
+                """, (symbol, current_price, time_str))
 
-                position_info = open_position_qty_map.get(symbol, {"qty": 0.0, "avg_entry": 0.0})
-                held_qty = float(position_info.get("qty", 0.0) or 0.0)
-                avg_entry = float(position_info.get("avg_entry", 0.0) or 0.0)
-                symbol_regime = indicators.detect_market_regime(df)
+                pos_info = open_pos_map.get(symbol, {"qty": 0.0, "avg_entry": 0.0})
+                held_qty = float(pos_info["qty"])
+                avg_entry = float(pos_info["avg_entry"])
+
+                # --- 1. Position Management & Exit Rules ---
                 if held_qty > 0:
                     if symbol in pending_exit_symbols:
-                        log_bot_activity(f"⏳ Exit already pending for {symbol}; skipping duplicate sell submission this cycle.")
                         continue
 
-                    state = POSITION_STATE.setdefault(symbol, {"entry_time": datetime.now(), "breakeven_armed": False})
-                    if "entry_time" not in state or not isinstance(state.get("entry_time"), datetime):
-                        state["entry_time"] = datetime.now()
-                    if "breakeven_armed" not in state:
-                        state["breakeven_armed"] = False
+                    state = POSITION_STATE.setdefault(symbol, {
+                        "entry_time": datetime.now(), 
+                        "peak_price": current_price, 
+                        "breakeven_armed": False
+                    })
+                    state["peak_price"] = max(state.get("peak_price", current_price), current_price)
 
-                    peak_price = max(float(state.get("peak_price", current_price) or current_price), current_price)
-                    state["peak_price"] = peak_price
+                    initial_stop = avg_entry * (1.0 - float(config.EXIT_INITIAL_STOP_PCT))
+                    be_trigger = avg_entry * (1.0 + float(config.EXIT_BREAKEVEN_TRIGGER_PCT))
 
-                    breakeven_trigger_price = avg_entry * (1.0 + float(config.EXIT_BREAKEVEN_TRIGGER_PCT))
-                    initial_stop_price = avg_entry * (1.0 - float(config.EXIT_INITIAL_STOP_PCT))
-                    if peak_price >= breakeven_trigger_price:
+                    if state["peak_price"] >= be_trigger:
                         state["breakeven_armed"] = True
 
-                    if current_price <= initial_stop_price:
-                        if not engine.can_execute_exit_order(account_info, market_clock):
-                            log_bot_activity(f"🛑 Initial stop exit blocked for {symbol} at ${current_price:,.2f}.")
-                            continue
-
-                        if not config.ENABLE_LIVE_TRADING:
-                            log_bot_activity(f"🧪 Paper-safe mode active. Initial stop exit queued for {symbol}, but live order routing is disabled.")
-                            continue
-
-                        exit_order = trading_broker.submit_exit_order(symbol, held_qty)
-                        pending_exit_symbols.add(symbol)
-                        open_position_qty_map[symbol] = {"qty": 0.0, "avg_entry": 0.0}
-                        POSITION_STATE.pop(symbol, None)
-                        open_position_count = max(0, open_position_count - 1)
-                        log_bot_activity(
-                            f"🛡️ INITIAL STOP: {symbol} sold {held_qty:g} shares at ${current_price:,.2f} | order_id={getattr(exit_order, 'id', 'N/A')}"
-                        )
+                    # Check 1: Stop-loss trigger
+                    if current_price <= initial_stop:
+                        if _execute_order_exit(symbol, held_qty, current_price, "🛡️ INITIAL STOP", 
+                                               account_info, market_clock, pending_exit_symbols, open_pos_map):
+                            open_position_count = max(0, open_position_count - 1)
                         continue
 
-                    if state.get("breakeven_armed", False) and current_price <= avg_entry:
-                        if not engine.can_execute_exit_order(account_info, market_clock):
-                            log_bot_activity(f"🛑 Breakeven exit blocked for {symbol} at ${current_price:,.2f}.")
-                            continue
-
-                        if not config.ENABLE_LIVE_TRADING:
-                            log_bot_activity(f"🧪 Paper-safe mode active. Breakeven exit queued for {symbol}, but live order routing is disabled.")
-                            continue
-
-                        exit_order = trading_broker.submit_exit_order(symbol, held_qty)
-                        pending_exit_symbols.add(symbol)
-                        open_position_qty_map[symbol] = {"qty": 0.0, "avg_entry": 0.0}
-                        POSITION_STATE.pop(symbol, None)
-                        open_position_count = max(0, open_position_count - 1)
-                        log_bot_activity(
-                            f"🎯 BREAKEVEN EXIT: {symbol} sold {held_qty:g} shares at ${current_price:,.2f} after +{float(config.EXIT_BREAKEVEN_TRIGGER_PCT) * 100:.0f}% trigger | order_id={getattr(exit_order, 'id', 'N/A')}"
-                        )
+                    # Check 2: Breakeven defense
+                    if state.get("breakeven_armed") and current_price <= avg_entry:
+                        if _execute_order_exit(symbol, held_qty, current_price, "🎯 BREAKEVEN EXIT", 
+                                               account_info, market_clock, pending_exit_symbols, open_pos_map):
+                            open_position_count = max(0, open_position_count - 1)
                         continue
 
+                    # Check 3: Max holding time stop
                     held_minutes = (datetime.now() - state["entry_time"]).total_seconds() / 60.0
-                    max_hold_minutes = float(config.MAX_HOLD_DAYS) * 24.0 * 60.0
-                    force_exit_by_time = held_minutes >= max_hold_minutes
-
-                    if force_exit_by_time and (current_price < avg_entry or indicators.is_exit_setup(df, regime=symbol_regime, risk_mode=risk_mode)):
-                        if not engine.can_execute_exit_order(account_info, market_clock):
-                            log_bot_activity(f"🛑 Hard-stop exit blocked for {symbol} at ${current_price:,.2f}.")
-                            continue
-
-                        if not config.ENABLE_LIVE_TRADING:
-                            log_bot_activity(f"🧪 Paper-safe mode active. Hard-stop exit queued for {symbol}, but live order routing is disabled.")
-                            continue
-
-                        exit_order = trading_broker.submit_exit_order(symbol, held_qty)
-                        pending_exit_symbols.add(symbol)
-                        open_position_qty_map[symbol] = {"qty": 0.0, "avg_entry": 0.0}
-                        POSITION_STATE.pop(symbol, None)
-                        open_position_count = max(0, open_position_count - 1)
-                        log_bot_activity(
-                            f"⏱️ HARD EXIT: {symbol} sold {held_qty:g} shares after {held_minutes:.0f}m hold | order_id={getattr(exit_order, 'id', 'N/A')}"
-                        )
+                    max_minutes = float(config.MAX_HOLD_DAYS) * 1440.0
+                    if held_minutes >= max_minutes and (current_price < avg_entry or indicators.is_exit_setup(df, regime=symbol_regime, risk_mode=risk_mode)):
+                        if _execute_order_exit(symbol, held_qty, current_price, f"⏱️ TIMEOUT EXIT ({held_minutes:.0f}m)", 
+                                               account_info, market_clock, pending_exit_symbols, open_pos_map):
+                            open_position_count = max(0, open_position_count - 1)
                         continue
 
-                    if indicators.should_hold_for_profit_run(
-                        df=df,
-                        entry_price=avg_entry,
-                        current_price=current_price,
-                        atr=atr,
-                        peak_price=peak_price,
-                    ):
-                        if avg_entry > 0:
-                            uplift = ((current_price - avg_entry) / avg_entry) * 100.0
-                            log_bot_activity(
-                                f"🚀 PROFIT-RUN HOLD: {symbol} at +{uplift:.2f}% | peak=${peak_price:,.2f} | momentum strong."
-                            )
+                    # Check 4: Profit-run momentum continuation
+                    if indicators.should_hold_for_profit_run(df=df, entry_price=avg_entry, current_price=current_price,
+                                                             atr=atr, peak_price=state["peak_price"]):
                         continue
 
+                    # Check 5: Indicator exit setup
                     if indicators.is_exit_setup(df, regime=symbol_regime, risk_mode=risk_mode):
-                        if not engine.can_execute_exit_order(account_info, market_clock):
-                            log_bot_activity(f"🛑 Exit signal detected for {symbol} but exit compliance blocked at ${current_price:,.2f}.")
-                            continue
+                        if _execute_order_exit(symbol, held_qty, current_price, "✅ SIGNAL EXIT", 
+                                               account_info, market_clock, pending_exit_symbols, open_pos_map):
+                            open_position_count = max(0, open_position_count - 1)
+                        continue
 
-                        if not config.ENABLE_LIVE_TRADING:
-                            log_bot_activity(f"🧪 Paper-safe mode active. Exit signal queued for {symbol}, but live order routing is disabled.")
-                            continue
-
-                        exit_order = trading_broker.submit_exit_order(symbol, held_qty)
-                        pending_exit_symbols.add(symbol)
-                        open_position_qty_map[symbol] = {"qty": 0.0, "avg_entry": 0.0}
-                        POSITION_STATE.pop(symbol, None)
-                        open_position_count = max(0, open_position_count - 1)
-                        log_bot_activity(
-                            f"✅ EXIT TRIGGERED: {symbol} sold {held_qty:g} shares at signal price ${current_price:,.2f} | order_id={getattr(exit_order, 'id', 'N/A')}"
-                        )
-                    continue
-
+                # --- 2. Entry Evaluation ---
                 if not can_open_entries:
-                    log_bot_activity(f"🧯 Entry skipped for {symbol}: {weekly_guard_reason}.")
                     continue
 
                 if symbol_regime == "bear" and not config.ALLOW_BEAR_ENTRIES:
-                    log_bot_activity(f"⛔ Entry skipped for {symbol}: bear-regime filter active.")
                     continue
 
                 if not engine.can_open_new_position(open_position_count):
-                    log_bot_activity(f"🧮 Entry skipped for {symbol}: max open positions ({config.MAX_OPEN_POSITIONS}) reached.")
                     continue
 
                 if not indicators.is_high_probability_setup(df, regime=symbol_regime, risk_mode=risk_mode):
                     continue
 
                 if not engine.can_execute_order(account_info, market_clock):
-                    log_bot_activity(f"🛑 Compliance guard blocked {symbol} at ${current_price:,.2f} because the market is closed or the account is not eligible for trading.")
                     continue
 
                 if not config.ENABLE_LIVE_TRADING:
-                    log_bot_activity(f"🧪 Paper-safe mode active. Entry setup detected for {symbol}, but live order routing is disabled.")
+                    log_bot_activity(f"🧪 [Paper-Safe] Setup detected for {symbol} at ${current_price:,.2f}. Live entry disabled.")
                     continue
 
-                submitted_order = trading_broker.submit_entry_order(symbol, current_price, atr, account_info, market_clock)
-                if submitted_order is None:
-                    log_bot_activity(f"🛑 Compliance guard blocked {symbol} at ${current_price:,.2f}.")
+                order = trading_broker.submit_entry_order(symbol, current_price, atr, account_info, market_clock)
+                if not order:
                     continue
 
                 open_position_count += 1
-                open_position_qty_map[symbol] = {"qty": float(submitted_order.qty or 0), "avg_entry": current_price}
-                POSITION_STATE[symbol] = {"peak_price": current_price, "entry_time": datetime.now(), "breakeven_armed": False}
+                qty_submitted = float(order.qty or 0)
+                open_pos_map[symbol] = {"qty": qty_submitted, "avg_entry": current_price}
+                POSITION_STATE[symbol] = {
+                    "peak_price": current_price, 
+                    "entry_time": datetime.now(), 
+                    "breakeven_armed": False
+                }
 
-                take_profit = getattr(submitted_order, 'take_profit', None)
-                stop_loss = getattr(submitted_order, 'stop_loss', None)
-                database.log_trade_execution(
-                    submitted_order.id,
-                    symbol,
-                    submitted_order.qty,
-                    current_price,
-                    take_profit or current_price,
-                    stop_loss or current_price,
-                )
-                log_bot_activity(
-                    f"🎯 SETUP MATCHED: {symbol} [{symbol_regime}/{risk_mode}] at ${current_price:,.2f} | qty={submitted_order.qty} | tp=${float(take_profit or current_price):.2f} | sl=${float(stop_loss or current_price):.2f}"
-                )
+                tp = float(getattr(order, 'take_profit', None) or current_price)
+                sl = float(getattr(order, 'stop_loss', None) or current_price)
 
-            except Exception as e:
-                error_text = str(e)
-                if "insufficient buying power" in error_text.lower():
-                    log_bot_activity(f"🧯 Entry rejected for {symbol}: insufficient buying power.")
+                database.log_trade_execution(order.id, symbol, qty_submitted, current_price, tp, sl)
+                log_bot_activity(f"🎯 ENTRY EXECUTED: {symbol} [{symbol_regime}/{risk_mode}] {qty_submitted} shs @ ${current_price:,.2f} | TP=${tp:,.2f} | SL=${sl:,.2f}")
+
+            except Exception as exc:
+                err_msg = str(exc).lower()
+                if "insufficient buying power" in err_msg:
+                    log_bot_activity(f"🧯 Entry skipped for {symbol}: Insufficient buying power.")
                 else:
-                    log_bot_activity(f"⚠️ Error parsing market tape for {symbol}: {e}")
+                    log_bot_activity(f"⚠️ Error processing {symbol}: {exc}")
 
-        conn.commit()
-    finally:
-        conn.close()
 
-    log_bot_activity("💤 Cycle completed. System entering 30-second loop pause interval.")
+def build_momentum_strategy():
+    """Market-wide gainer strategy; Alpaca only, since it needs the screener and live stream."""
+    if not config.MOMENTUM_ENABLED or config.BROKER != "alpaca":
+        return None
+    import momentum
+    import quote_stream
+    import scanner
+
+    market_scanner = scanner.MarketScanner(ALPACA_API_KEY, ALPACA_SECRET_KEY,
+                                           config.DATA_API_KEY, config.DATA_SECRET_KEY, log=log_bot_activity)
+    market_scanner.refresh_universe(force=True)
+    stream = quote_stream.QuoteStream(config.DATA_API_KEY, config.DATA_SECRET_KEY, log=log_bot_activity)
+    stream.start()
+    return momentum.MomentumStrategy(trading_broker.client, market_scanner, stream,
+                                     log_bot_activity, TARGET_WATCHLIST)
+
+
+def run_momentum_tick(strategy):
+    account_info = trading_broker.get_account()
+    market_clock = trading_broker.get_clock()
+    can_open_entries, _, _ = evaluate_weekly_governor(account_info)
+    can_open_entries = can_open_entries and engine.can_execute_order(account_info, market_clock)
+    strategy.tick(account_info, market_clock, can_open_entries)
+
 
 if __name__ == "__main__":
     database.initialize_database()
     print("TradotX Backend Trading Loop Engine Initialized Successfully!")
+
     if config.EXIT_VALIDATION_MODE:
-        log_bot_activity(
-            f"🧪 Exit validation cycle armed for {config.EXIT_VALIDATION_DAYS} days: 3% stop, breakeven at +3%, 10% target."
-        )
-    log_bot_activity("Compliant IEX Live Engine Online. Shared database telemetry broadcasting active.")
+        log_bot_activity(f"🧪 Exit validation active: {config.EXIT_VALIDATION_DAYS}d test horizon.")
+
+    log_bot_activity("Compliant Engine Online. Polling active.")
+
+    momentum_strategy = None
+    try:
+        momentum_strategy = build_momentum_strategy()
+        if momentum_strategy:
+            log_bot_activity(f"Momentum scanner online: entries {config.MOMENTUM_ENTRY_START}-"
+                             f"{config.MOMENTUM_ENTRY_END} ET, flatten {config.MOMENTUM_FLATTEN_AT} ET, "
+                             f"feed={config.DATA_FEED}")
+    except Exception as exc:
+        log_bot_activity(f"Momentum scanner failed to start, swing strategy continues: {exc}")
+
+    last_swing_cycle = 0.0
     while True:
-        run_trading_strategy_cycle()
-        time.sleep(30)
+        # Each strategy is isolated: one broker/API error logs and retries next tick instead of killing the bot.
+        if time.time() - last_swing_cycle >= config.SWING_CYCLE_SEC:
+            last_swing_cycle = time.time()
+            try:
+                run_trading_strategy_cycle()
+            except Exception as exc:
+                log_bot_activity(f"Swing cycle error (will retry): {exc}")
+
+        if momentum_strategy:
+            try:
+                run_momentum_tick(momentum_strategy)
+            except Exception as exc:
+                log_bot_activity(f"Momentum tick error (will retry): {exc}")
+
+        time.sleep(config.MOMENTUM_TICK_SEC if momentum_strategy else config.SWING_CYCLE_SEC)

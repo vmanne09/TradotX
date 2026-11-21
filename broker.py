@@ -19,7 +19,7 @@ class BaseBroker:
     def submit_entry_order(self, symbol, current_price, atr, account_info, market_clock):
         raise NotImplementedError()
 
-    def submit_exit_order(self, symbol, qty):
+    def submit_exit_order(self, symbol, qty, position_side=None):
         raise NotImplementedError()
 
     def get_open_exit_order_symbols(self):
@@ -53,28 +53,46 @@ class AlpacaBroker(BaseBroker):
             stop_loss=stop_loss,
         )
 
-    def submit_exit_order(self, symbol, qty):
+    def submit_exit_order(self, symbol, qty, position_side=None):
         from alpaca.trading.enums import OrderSide, TimeInForce
         from alpaca.trading.requests import MarketOrderRequest
 
+        qty_value = float(qty or 0)
+        qty_abs = round(abs(qty_value), 4)
+        if qty_abs <= 0:
+            raise ValueError(f"Invalid exit quantity for {symbol}: {qty}")
+
+        side_hint = str(position_side or "").strip().lower()
+        if side_hint == "short" or qty_value < 0:
+            order_side = OrderSide.BUY
+        else:
+            order_side = OrderSide.SELL
+
         try:
             market_clock = self.get_clock()
-            if not market_clock or not getattr(market_clock, 'is_open', False):
-                time_in_force = TimeInForce.OPG
-            else:
-                time_in_force = TimeInForce.DAY
+            market_is_open = bool(market_clock and getattr(market_clock, 'is_open', False))
         except Exception:
-            time_in_force = TimeInForce.DAY
+            market_is_open = False
 
-        req = MarketOrderRequest(symbol=symbol, qty=round(float(qty), 4), side=OrderSide.SELL, time_in_force=time_in_force)
-        return self.client.submit_order(req)
+        # Outside market hours, DAY is generally the most permissive queued order type.
+        tif_candidates = [TimeInForce.DAY] if market_is_open else [TimeInForce.DAY, TimeInForce.OPG]
+
+        last_exc = None
+        for tif in tif_candidates:
+            try:
+                req = MarketOrderRequest(symbol=symbol, qty=qty_abs, side=order_side, time_in_force=tif)
+                return self.client.submit_order(req)
+            except Exception as exc:
+                last_exc = exc
+
+        raise last_exc or RuntimeError(f"Exit submission failed for {symbol}")
 
     def get_open_exit_order_symbols(self):
-        from alpaca.trading.enums import OrderSide, QueryOrderStatus
+        from alpaca.trading.enums import QueryOrderStatus
         from alpaca.trading.requests import GetOrdersRequest
 
         try:
-            request = GetOrdersRequest(status=QueryOrderStatus.OPEN, side=OrderSide.SELL)
+            request = GetOrdersRequest(status=QueryOrderStatus.OPEN)
             open_orders = self.client.get_orders(filter=request) or []
             return {
                 str(getattr(order, "symbol", "")).upper()
@@ -159,8 +177,16 @@ class RobinhoodBroker(BaseBroker):
             stop_loss=plan["stop_loss"],
         )
 
-    def submit_exit_order(self, symbol, qty):
-        return self.rh.orders.order_sell_market(symbol, int(float(qty)), timeInForce="gfd", extendedHours=False)
+    def submit_exit_order(self, symbol, qty, position_side=None):
+        qty_value = float(qty or 0)
+        qty_abs = int(abs(qty_value))
+        if qty_abs <= 0:
+            raise ValueError(f"Invalid exit quantity for {symbol}: {qty}")
+
+        side_hint = str(position_side or "").strip().lower()
+        if side_hint == "short" or qty_value < 0:
+            return self.rh.orders.order_buy_market(symbol, qty_abs, timeInForce="gfd", extendedHours=False)
+        return self.rh.orders.order_sell_market(symbol, qty_abs, timeInForce="gfd", extendedHours=False)
 
     def get_open_exit_order_symbols(self):
         return set()
