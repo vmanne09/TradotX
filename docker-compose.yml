@@ -1,12 +1,15 @@
+# Alternative to the Windows auto-start task. Do NOT run both: the bot's single-instance
+# lock can't see across the container boundary, so two bots would trade the same account.
+# Opt-in only:  docker compose --profile docker up -d --build
 services:
   trading-engine:
+    profiles: ["docker"]
     build:
       context: .
       dockerfile: Dockerfile
     container_name: tradotx_core_engine
     volumes:
       - .:/app
-      - /.venv/
     env_file: .env
     command: python main.py
     restart: always

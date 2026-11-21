@@ -1,0 +1,39 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>TradotX</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #121211; color: #f0efec;
+    font-family: Inter, "Segoe UI", system-ui, sans-serif; display: flex; align-items: center; justify-content: center; }
+  .box { text-align: center; }
+  h1 { font-size: 28px; font-weight: 700; margin: 18px 0 6px; letter-spacing: -0.01em; }
+  p { color: #9a998f; margin: 0; font-size: 14px; }
+  svg { width: 96px; height: 96px; }
+  .bar { width: 160px; height: 3px; background: #2a2a28; border-radius: 3px; margin: 22px auto 0; overflow: hidden; }
+  .bar i { display: block; width: 40%; height: 100%; background: #0ca30c; border-radius: 3px;
+    animation: slide 1.1s ease-in-out infinite; }
+  @keyframes slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
+</style></head>
+<body><div class="box">
+  <svg viewBox="0 0 256 256"><rect x="8" y="8" width="240" height="240" rx="56" fill="#1a1a19" stroke="#343431" stroke-width="4"/>
+    <polyline points="44,178 84,150 112,164 150,112 178,124 212,74" fill="none" stroke="#0ca30c" stroke-width="16"
+      stroke-linecap="round" stroke-linejoin="round"/></svg>
+  <h1>TradotX</h1>
+  <p id="msg">Starting dashboard…</p>
+  <div class="bar"><i></i></div>
+</div>
+<script>
+  // The launcher passes the dashboard URL as ?u=...; poll its health endpoint, then switch over.
+  const target = new URLSearchParams(location.search).get("u") || "http://localhost:8501";
+  let tries = 0;
+  async function check() {
+    tries++;
+    try {
+      await fetch(target + "/_stcore/health", {mode: "no-cors", cache: "no-store"});
+      location.replace(target);
+      return;
+    } catch (e) {}
+    if (tries === 40) document.getElementById("msg").textContent = "Still starting… this can take a few seconds.";
+    if (tries === 120) document.getElementById("msg").textContent = "The dashboard didn't start. Check logs\\dashboard.log.";
+    else setTimeout(check, 500);
+  }
+  check();
+</script></body></html>

@@ -1,0 +1,38 @@
+# TradotX
+
+Automated paper-trading bot for Alpaca with a desktop dashboard.
+
+## Strategies (run together in one background process)
+| Strategy | What it trades | When | Code |
+|---|---|---|---|
+| Swing | 40-stock watchlist (`config.TARGET_WATCHLIST`), RSI pullbacks, bracket orders | Market hours | `main.py`, `indicators.py`, `engine.py` |
+| Momentum | Top gainers from a full-market scan (~6k common stocks), intraday | 09:32-11:00 ET entries, flat by 15:50 | `scanner.py`, `quote_stream.py`, `momentum.py` |
+| Crypto | USD pairs, 4h breakouts, server-side stops | 24/7 (off by default: `TRADOTX_CRYPTO_ENABLED`) | `crypto.py` |
+
+Risk limits shared across strategies: weekly profit lock and drawdown brake (`main.py`), plus per-strategy
+position caps and budgets (`config.py`, all overridable with `TRADOTX_*` variables in `.env`).
+
+## Setup
+```powershell
+python -m venv .venv
+.\.venv\Scripts\pip install -r requirements.txt
+copy .env.example .env   # then add your Alpaca paper keys
+powershell -ExecutionPolicy Bypass -File desktop\install.ps1 -AutoStart
+```
+`install.ps1` creates the **TradotX** desktop shortcut; `-AutoStart` runs the bot hidden at Windows sign-in
+(`-RemoveAutoStart` undoes it).
+
+## Running
+- **Desktop app:** double-click **TradotX**. It starts the bot if needed, opens the dashboard in its own
+  window, and stops the dashboard (not the bot) when closed.
+- **Bot only:** `.\.venv\Scripts\python.exe main.py`. Only one bot can run at a time (localhost port lock).
+- **Dashboard only:** `.\.venv\Scripts\python.exe -m streamlit run dashboard.py`
+- **Docker:** opt-in alternative (`docker compose --profile docker up -d`). Don't run it alongside the
+  Windows bot.
+
+Logs: `logs\bot.log`, `logs\dashboard.log`; trades and state: `tradotx.db`.
+
+## Tests
+```powershell
+$env:PYTHONPATH="."; .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```

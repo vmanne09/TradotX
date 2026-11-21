@@ -74,6 +74,12 @@ class AlpacaBroker(BaseBroker):
         except Exception:
             market_is_open = False
 
+        # Bracket stop/target legs reserve the shares, so a market exit would be rejected
+        # until they're cancelled. Only do this while the market is open, so a position
+        # is never left without its protective stop overnight.
+        if market_is_open:
+            self._cancel_protective_legs(symbol)
+
         # Outside market hours, DAY is generally the most permissive queued order type.
         tif_candidates = [TimeInForce.DAY] if market_is_open else [TimeInForce.DAY, TimeInForce.OPG]
 
@@ -87,17 +93,42 @@ class AlpacaBroker(BaseBroker):
 
         raise last_exc or RuntimeError(f"Exit submission failed for {symbol}")
 
-    def get_open_exit_order_symbols(self):
+    def _open_orders(self, symbols=None):
         from alpaca.trading.enums import QueryOrderStatus
         from alpaca.trading.requests import GetOrdersRequest
 
+        request = GetOrdersRequest(status=QueryOrderStatus.OPEN, symbols=symbols)
+        return self.client.get_orders(filter=request) or []
+
+    def _cancel_protective_legs(self, symbol):
+        import time
+        from alpaca.trading.enums import OrderSide
+
+        def sell_legs():
+            return [o for o in self._open_orders([symbol]) if o.side == OrderSide.SELL]
+
+        legs = sell_legs()
+        for order in legs:
+            self.client.cancel_order_by_id(order.id)
+        for _ in range(20):
+            if not legs or not sell_legs():
+                return
+            time.sleep(0.1)
+
+    def get_open_exit_order_symbols(self):
+        """Symbols with a standalone exit already working.
+
+        Only market SELL orders count. Bracket stop/target legs are resting protection,
+        not an exit in progress; counting them made the swing strategy skip every
+        bracket position's breakeven, timeout and signal exits.
+        """
+        from alpaca.trading.enums import OrderSide, OrderType
+
         try:
-            request = GetOrdersRequest(status=QueryOrderStatus.OPEN)
-            open_orders = self.client.get_orders(filter=request) or []
             return {
-                str(getattr(order, "symbol", "")).upper()
-                for order in open_orders
-                if getattr(order, "symbol", None)
+                str(order.symbol).upper()
+                for order in self._open_orders()
+                if order.symbol and order.side == OrderSide.SELL and order.order_type == OrderType.MARKET
             }
         except Exception:
             return set()

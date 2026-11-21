@@ -1,5 +1,9 @@
+import os
+import socket
 import sqlite3
+import sys
 import time
+from types import SimpleNamespace
 from datetime import datetime, timedelta
 import pandas as pd
 
@@ -19,12 +23,7 @@ ALPACA_SECRET_KEY = config.SECRET_KEY
 trading_broker = broker.create_broker(ALPACA_API_KEY, ALPACA_SECRET_KEY)
 data_client = StockHistoricalDataClient(config.DATA_API_KEY, config.DATA_SECRET_KEY)
 
-TARGET_WATCHLIST = [
-    "AAPL", "MSFT", "NVDA", "AMD", "AVGO", "INTC", "QCOM", "CSCO", "ORCL", "IBM",
-    "ACN", "ADBE", "CRM", "TXN", "MA", "V", "PYPL", "NOW", "MU", "NFLX",
-    "XOM", "CVX", "COP", "EOG", "SLB", "OXY", "PSX", "MPC", "KMI", "PXD",
-    "JNJ", "UNH", "PFE", "MRK", "LLY", "ABBV", "TMO", "DHR", "BMY", "CVS"
-]
+TARGET_WATCHLIST = config.TARGET_WATCHLIST
 
 DB_NAME = database.DB_NAME
 
@@ -306,15 +305,105 @@ def build_momentum_strategy():
                                      log_bot_activity, TARGET_WATCHLIST)
 
 
-def run_momentum_tick(strategy):
+def build_crypto_strategy():
+    if not config.CRYPTO_ENABLED or config.BROKER != "alpaca":
+        return None
+    import crypto
+    return crypto.CryptoStrategy(trading_broker.client, config.DATA_API_KEY, config.DATA_SECRET_KEY, log_bot_activity)
+
+
+def run_crypto_tick(strategy):
     account_info = trading_broker.get_account()
-    market_clock = trading_broker.get_clock()
+    governor_ok, _, _ = evaluate_weekly_governor(account_info)  # account-level weekly limits still apply
+    strategy.tick(account_info, governor_ok)
+
+
+def run_momentum_tick(strategy, market_clock):
+    account_info = trading_broker.get_account()
     can_open_entries, _, _ = evaluate_weekly_governor(account_info)
     can_open_entries = can_open_entries and engine.can_execute_order(account_info, market_clock)
     strategy.tick(account_info, market_clock, can_open_entries)
 
 
+class MarketClock:
+    """Caches Alpaca's clock and works out open/closed locally from next_open/next_close,
+    so the loop doesn't spend an API call per tick just to ask whether the market is open."""
+
+    REFRESH_SEC = 300
+
+    def __init__(self):
+        self._clock = None
+        self._fetched = 0.0
+
+    def _now(self):
+        return datetime.now(tz=self._clock.next_open.tzinfo) if self._clock else datetime.now()
+
+    def current(self):
+        stale = time.time() - self._fetched > self.REFRESH_SEC
+        crossed = self._clock is not None and self._now() >= (
+            self._clock.next_close if self._clock.is_open else self._clock.next_open)
+        if self._clock is None or stale or crossed:
+            self._clock = trading_broker.get_clock()
+            self._fetched = time.time()
+        return SimpleNamespace(is_open=bool(self._clock.is_open), timestamp=self._now(),
+                               next_open=self._clock.next_open, next_close=self._clock.next_close)
+
+
+def acquire_single_instance_lock():
+    """Bind (never listen on) a localhost port as a process-wide lock; a second bot exits
+    instead of double-trading. Windows releases the port automatically if the bot dies."""
+    lock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+        lock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    try:
+        lock.bind(("127.0.0.1", config.BOT_LOCK_PORT))
+    except OSError:
+        return None
+    return lock
+
+
+def route_output_to_logfile():
+    """Under pythonw (no console) stdout is None; send prints to a size-capped log file instead."""
+    if sys.stdout is not None:
+        return
+    os.makedirs("logs", exist_ok=True)
+    path = os.path.join("logs", "bot.log")
+    if os.path.exists(path) and os.path.getsize(path) > 5_000_000:
+        os.replace(path, path + ".1")
+    sys.stdout = sys.stderr = open(path, "a", buffering=1, encoding="utf-8")
+
+
+def write_heartbeat(market_open: bool, started_at: str):
+    try:
+        with sqlite3.connect(DB_NAME, timeout=10) as conn:
+            conn.execute("""CREATE TABLE IF NOT EXISTS bot_status (
+                id INTEGER PRIMARY KEY CHECK (id = 1), pid INTEGER, started_at TEXT,
+                last_beat REAL, market_open INTEGER)""")
+            conn.execute("INSERT OR REPLACE INTO bot_status VALUES (1, ?, ?, ?, ?)",
+                         (os.getpid(), started_at, time.time(), int(market_open)))
+    except sqlite3.Error:
+        pass
+
+
+def next_sleep(clock) -> float:
+    """Fast ticks only while momentum entries are live; slow everywhere else."""
+    if not clock.is_open:
+        until_open = (clock.next_open - clock.timestamp).total_seconds()
+        return max(5.0, min(60.0, until_open))
+    hhmm = clock.timestamp.strftime("%H:%M")
+    if config.MOMENTUM_ENABLED and "09:30" <= hhmm < config.MOMENTUM_ENTRY_END:
+        return config.MOMENTUM_TICK_SEC
+    return config.MOMENTUM_IDLE_TICK_SEC
+
+
 if __name__ == "__main__":
+    os.chdir(os.path.dirname(os.path.abspath(__file__)))
+    route_output_to_logfile()
+    instance_lock = acquire_single_instance_lock()
+    if instance_lock is None:
+        print("TradotX bot is already running; this copy will exit.")
+        sys.exit(0)
+
     database.initialize_database()
     print("TradotX Backend Trading Loop Engine Initialized Successfully!")
 
@@ -322,6 +411,8 @@ if __name__ == "__main__":
         log_bot_activity(f"🧪 Exit validation active: {config.EXIT_VALIDATION_DAYS}d test horizon.")
 
     log_bot_activity("Compliant Engine Online. Polling active.")
+    log_bot_activity(f"Broker mode: {config.BROKER} {'PAPER' if config.ALPACA_PAPER else 'LIVE MONEY'} | "
+                     f"order routing {'ON' if config.ENABLE_LIVE_TRADING else 'OFF (signals only)'}")
 
     momentum_strategy = None
     try:
@@ -333,20 +424,52 @@ if __name__ == "__main__":
     except Exception as exc:
         log_bot_activity(f"Momentum scanner failed to start, swing strategy continues: {exc}")
 
+    crypto_strategy = None
+    try:
+        crypto_strategy = build_crypto_strategy()
+        if crypto_strategy:
+            log_bot_activity(f"Crypto strategy online (24/7): {config.CRYPTO_BUDGET_FRACTION:.0%} per trade, "
+                             f"max {config.CRYPTO_MAX_POSITIONS} positions, daily brake "
+                             f"{config.CRYPTO_MAX_DAILY_LOSS_PCT:.0%}")
+    except Exception as exc:
+        log_bot_activity(f"Crypto strategy failed to start, stock strategies continue: {exc}")
+
+    market = MarketClock()
+    last_crypto_tick = 0.0
+    started_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     last_swing_cycle = 0.0
     while True:
+        try:
+            clock = market.current()
+        except Exception as exc:
+            log_bot_activity(f"Clock check failed (will retry): {exc}")
+            time.sleep(30)
+            continue
+        write_heartbeat(clock.is_open, started_at)
+
         # Each strategy is isolated: one broker/API error logs and retries next tick instead of killing the bot.
-        if time.time() - last_swing_cycle >= config.SWING_CYCLE_SEC:
+        swing_every = config.SWING_CYCLE_SEC if clock.is_open else config.SWING_CYCLE_CLOSED_SEC
+        if time.time() - last_swing_cycle >= swing_every:
             last_swing_cycle = time.time()
             try:
                 run_trading_strategy_cycle()
             except Exception as exc:
                 log_bot_activity(f"Swing cycle error (will retry): {exc}")
 
-        if momentum_strategy:
+        if momentum_strategy and clock.is_open:
             try:
-                run_momentum_tick(momentum_strategy)
+                run_momentum_tick(momentum_strategy, clock)
             except Exception as exc:
                 log_bot_activity(f"Momentum tick error (will retry): {exc}")
 
-        time.sleep(config.MOMENTUM_TICK_SEC if momentum_strategy else config.SWING_CYCLE_SEC)
+        if crypto_strategy and time.time() - last_crypto_tick >= config.CRYPTO_TICK_SEC:
+            last_crypto_tick = time.time()
+            try:
+                run_crypto_tick(crypto_strategy)
+            except Exception as exc:
+                log_bot_activity(f"Crypto tick error (will retry): {exc}")
+
+        sleep_for = next_sleep(clock)
+        if crypto_strategy:
+            sleep_for = min(sleep_for, config.CRYPTO_TICK_SEC)
+        time.sleep(sleep_for)

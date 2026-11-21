@@ -117,8 +117,22 @@ ENFORCE_MARKET_HOURS = os.getenv("TRADOTX_ENFORCE_MARKET_HOURS", "true").strip()
 ENABLE_DASHBOARD_AUTH = os.getenv("TRADOTX_ENABLE_DASHBOARD_AUTH", "false").strip().lower() == "true"
 DASHBOARD_PASSWORD_HASH = os.getenv("TRADOTX_DASHBOARD_PASSWORD_HASH", "")
 
+# Swing strategy watchlist (shared by the bot and the dashboard).
+TARGET_WATCHLIST = [
+    "AAPL", "MSFT", "NVDA", "AMD", "AVGO", "INTC", "QCOM", "CSCO", "ORCL", "IBM",
+    "ACN", "ADBE", "CRM", "TXN", "MA", "V", "PYPL", "NOW", "MU", "NFLX",
+    "XOM", "CVX", "COP", "EOG", "SLB", "OXY", "PSX", "MPC", "KMI", "PXD",
+    "JNJ", "UNH", "PFE", "MRK", "LLY", "ABBV", "TMO", "DHR", "BMY", "CVS"
+]
+
 # Main loop cadence.
 SWING_CYCLE_SEC = float(os.getenv("TRADOTX_SWING_CYCLE_SEC", "30"))
+# Daily bars don't change while the market is closed, so the swing scan slows right down.
+SWING_CYCLE_CLOSED_SEC = float(os.getenv("TRADOTX_SWING_CYCLE_CLOSED_SEC", "900"))
+# Momentum ticks fast only in the entry window; brackets live on Alpaca's servers the rest of the day.
+MOMENTUM_IDLE_TICK_SEC = float(os.getenv("TRADOTX_MOMENTUM_IDLE_TICK_SEC", "15"))
+# Localhost port used as a single-instance lock so two bots can never trade the same account.
+BOT_LOCK_PORT = int(os.getenv("TRADOTX_BOT_LOCK_PORT", "47650"))
 
 # Market data feed: "iex" (free) or "sip" (Algo Trader Plus, full market).
 DATA_FEED = os.getenv("TRADOTX_DATA_FEED", "iex").strip().lower()
@@ -158,6 +172,35 @@ MOMENTUM_BUDGET_FRACTION = float(os.getenv("TRADOTX_MOMENTUM_BUDGET_FRACTION", "
 MOMENTUM_STOP_PCT = float(os.getenv("TRADOTX_MOMENTUM_STOP_PCT", "0.02"))
 MOMENTUM_TAKE_PROFIT_PCT = float(os.getenv("TRADOTX_MOMENTUM_TAKE_PROFIT_PCT", "0.04"))
 MOMENTUM_BREAKEVEN_TRIGGER_PCT = float(os.getenv("TRADOTX_MOMENTUM_BREAKEVEN_TRIGGER_PCT", "0.02"))
+
+# 24/7 crypto breakout strategy (Alpaca crypto, USD pairs). Separate budget and daily brake.
+CRYPTO_ENABLED = os.getenv("TRADOTX_CRYPTO_ENABLED", "true").strip().lower() == "true"
+CRYPTO_PAIRS = [p.strip() for p in os.getenv("TRADOTX_CRYPTO_PAIRS", "").split(",") if p.strip()]  # empty = all
+CRYPTO_TICK_SEC = float(os.getenv("TRADOTX_CRYPTO_TICK_SEC", "10"))
+CRYPTO_SCAN_INTERVAL_SEC = float(os.getenv("TRADOTX_CRYPTO_SCAN_INTERVAL_SEC", "300"))  # new 5-min bar
+CRYPTO_BREAKOUT_LOOKBACK_MIN = float(os.getenv("TRADOTX_CRYPTO_BREAKOUT_LOOKBACK_MIN", "240"))
+CRYPTO_MIN_DOLLAR_VOLUME = float(os.getenv("TRADOTX_CRYPTO_MIN_DOLLAR_VOLUME", "50000"))  # Alpaca venue, 24h
+CRYPTO_MAX_SPREAD_PCT = float(os.getenv("TRADOTX_CRYPTO_MAX_SPREAD_PCT", "0.0025"))
+CRYPTO_MIN_CHANGE_PCT = float(os.getenv("TRADOTX_CRYPTO_MIN_CHANGE_PCT", "0.01"))
+CRYPTO_MAX_CHANGE_PCT = float(os.getenv("TRADOTX_CRYPTO_MAX_CHANGE_PCT", "0.25"))
+CRYPTO_MIN_VOLUME_RATIO = float(os.getenv("TRADOTX_CRYPTO_MIN_VOLUME_RATIO", "1.5"))
+CRYPTO_MAX_QUOTE_AGE_SEC = float(os.getenv("TRADOTX_CRYPTO_MAX_QUOTE_AGE_SEC", "10"))
+CRYPTO_LIMIT_BUFFER_PCT = float(os.getenv("TRADOTX_CRYPTO_LIMIT_BUFFER_PCT", "0.0015"))
+CRYPTO_BUDGET_FRACTION = float(os.getenv("TRADOTX_CRYPTO_BUDGET_FRACTION", "0.10"))
+CRYPTO_MAX_POSITIONS = int(os.getenv("TRADOTX_CRYPTO_MAX_POSITIONS", "2"))
+CRYPTO_MAX_TRADES_PER_DAY = int(os.getenv("TRADOTX_CRYPTO_MAX_TRADES_PER_DAY", "6"))
+CRYPTO_MAX_DAILY_LOSS_PCT = float(os.getenv("TRADOTX_CRYPTO_MAX_DAILY_LOSS_PCT", "0.02"))
+CRYPTO_REENTRY_COOLDOWN_MIN = float(os.getenv("TRADOTX_CRYPTO_REENTRY_COOLDOWN_MIN", "120"))
+CRYPTO_STOP_PCT = float(os.getenv("TRADOTX_CRYPTO_STOP_PCT", "0.025"))
+CRYPTO_STOP_LIMIT_SLIPPAGE_PCT = float(os.getenv("TRADOTX_CRYPTO_STOP_LIMIT_SLIPPAGE_PCT", "0.005"))
+CRYPTO_TAKE_PROFIT_PCT = float(os.getenv("TRADOTX_CRYPTO_TAKE_PROFIT_PCT", "0.05"))
+CRYPTO_LET_WINNERS_TRAIL = os.getenv("TRADOTX_CRYPTO_LET_WINNERS_TRAIL", "false").strip().lower() == "true"
+CRYPTO_BREAKEVEN_TRIGGER_PCT = float(os.getenv("TRADOTX_CRYPTO_BREAKEVEN_TRIGGER_PCT", "0.02"))
+CRYPTO_FEE_BUFFER_PCT = float(os.getenv("TRADOTX_CRYPTO_FEE_BUFFER_PCT", "0.005"))
+CRYPTO_TRAIL_START_PCT = float(os.getenv("TRADOTX_CRYPTO_TRAIL_START_PCT", "0.03"))
+CRYPTO_TRAIL_PCT = float(os.getenv("TRADOTX_CRYPTO_TRAIL_PCT", "0.015"))
+CRYPTO_STOP_UPDATE_MIN_PCT = float(os.getenv("TRADOTX_CRYPTO_STOP_UPDATE_MIN_PCT", "0.0025"))
+CRYPTO_MAX_HOLD_HOURS = float(os.getenv("TRADOTX_CRYPTO_MAX_HOLD_HOURS", "24"))
 
 if ENTRY_RSI_MIN >= ENTRY_RSI_MAX:
     raise ValueError("[CRITICAL] TRADOTX_ENTRY_RSI_MIN must be lower than TRADOTX_ENTRY_RSI_MAX.")

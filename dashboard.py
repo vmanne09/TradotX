@@ -8,6 +8,7 @@ import broker
 import engine
 import indicators
 import database
+import portfolio_view
 
 from alpaca.data.historical import StockHistoricalDataClient
 from alpaca.data.requests import StockBarsRequest
@@ -25,77 +26,62 @@ st.set_page_config(
 
 st.markdown("""
 <style>
-    .block-container { padding-top: 1.2rem; padding-bottom: 2rem; max-width: 95%; }
-    
-    /* KPI Metric Cards */
-    div[data-testid="stMetric"] {
-        background-color: #111827;
-        border: 1px solid #1f2937;
-        border-radius: 8px;
-        padding: 10px 14px;
-    }
-    div[data-testid="stMetricValue"] {
-        font-size: 1.35rem !important;
-        font-weight: 700 !important;
-        color: #f3f4f6 !important;
-    }
-    div[data-testid="stMetricLabel"] {
-        font-size: 0.75rem !important;
-        text-transform: uppercase;
-        color: #9ca3af !important;
-    }
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+    html, body, [class*="css"] { font-family: 'Inter', system-ui, sans-serif; }
+    .block-container { padding-top: 1.4rem; padding-bottom: 2.5rem; max-width: 1480px; }
+    header[data-testid="stHeader"] { background: transparent; }
 
-    /* Signal Cards */
-    .entry-card {
-        background: linear-gradient(135deg, rgba(16, 185, 129, 0.12) 0%, rgba(6, 78, 59, 0.25) 100%);
-        border: 1px solid #059669;
-        border-radius: 10px;
-        padding: 16px;
-        margin-bottom: 12px;
+    /* Cards */
+    div[data-testid="stVerticalBlockBorderWrapper"] {
+        background: #1a1a19; border: 1px solid #2a2a28 !important; border-radius: 14px;
     }
-    .exit-card {
-        background: linear-gradient(135deg, rgba(239, 68, 68, 0.12) 0%, rgba(127, 29, 29, 0.25) 100%);
-        border: 1px solid #dc2626;
-        border-radius: 10px;
-        padding: 16px;
-        margin-bottom: 12px;
+    div[data-testid="stMetric"] {
+        background: #1a1a19; border: 1px solid #2a2a28; border-radius: 14px; padding: 14px 16px;
     }
-    .neutral-badge {
-        background-color: #1f2937;
-        color: #9ca3af;
-        padding: 2px 8px;
-        border-radius: 4px;
-        font-size: 0.75rem;
-        font-weight: 600;
-    }
-    .bull-badge {
-        background-color: rgba(16, 185, 129, 0.2);
-        color: #34d399;
-        padding: 2px 8px;
-        border-radius: 4px;
-        font-size: 0.75rem;
-        font-weight: 600;
-    }
-    .bear-badge {
-        background-color: rgba(239, 68, 68, 0.2);
-        color: #f87171;
-        padding: 2px 8px;
-        border-radius: 4px;
-        font-size: 0.75rem;
-        font-weight: 600;
-    }
+    div[data-testid="stMetricLabel"] p { font-size: 0.72rem !important; letter-spacing: .06em;
+        text-transform: uppercase; color: #9a998f !important; font-weight: 600; }
+    div[data-testid="stMetricValue"] { font-size: 1.35rem !important; font-weight: 700 !important;
+        font-variant-numeric: tabular-nums; color: #f0efec !important; }
+    .tx-card-title { font-size: 0.95rem; font-weight: 600; color: #f0efec; }
+    .tx-card-note { font-size: 0.78rem; color: #9a998f; margin-top: 2px; margin-bottom: 6px; }
+    .tx-status { font-size: 0.8rem; color: #9a998f; margin: 2px 0 10px; }
+    .tx-empty { padding: 28px 12px; text-align: center; color: #9a998f; font-size: 0.88rem;
+        border: 1px dashed #2a2a28; border-radius: 10px; margin: 6px 0 4px; }
+
+    /* Meters */
+    .tx-meter { margin: 12px 0 4px; }
+    .tx-meter-head { display: flex; justify-content: space-between; font-size: 0.8rem; color: #c3c2b7; }
+    .tx-meter-fig { font-variant-numeric: tabular-nums; color: #f0efec; font-weight: 600; }
+    .tx-meter-track { height: 8px; background: #2a2a28; border-radius: 99px; margin-top: 6px; overflow: hidden; }
+    .tx-meter-fill { height: 100%; border-radius: 99px; }
+
+    /* Allocation bar */
+    .tx-seg { display: flex; gap: 2px; height: 22px; border-radius: 6px; overflow: hidden; margin: 10px 0 12px; }
+    .tx-chips { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 0.78rem; color: #c3c2b7; }
+    .tx-chip { display: inline-flex; align-items: center; gap: 6px; }
+    .tx-chip i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+    .tx-chip b { color: #f0efec; font-weight: 600; }
+    .tx-chip em { font-style: normal; color: #9a998f; }
+
+    /* Tabs */
+    button[data-baseweb="tab"] { font-weight: 600; }
+
+    /* Signal cards (Action Desk) */
+    .entry-card { background: #1a1a19; border: 1px solid #2a2a28; border-left: 3px solid #3987e5;
+        border-radius: 12px; padding: 16px; margin-bottom: 12px; }
+    .exit-card { background: #1a1a19; border: 1px solid #2a2a28; border-left: 3px solid #e66767;
+        border-radius: 12px; padding: 16px; margin-bottom: 12px; }
+    .neutral-badge, .bull-badge, .bear-badge { padding: 2px 8px; border-radius: 99px; font-size: 0.72rem;
+        font-weight: 600; background: #2a2a28; color: #c3c2b7; }
+    .bull-badge { color: #86b6ef; }
+    .bear-badge { color: #f0a3a3; }
 </style>
 """, unsafe_allow_html=True)
 
 # ---------------------------------------------------------
 # Watchlist & Clients
 # ---------------------------------------------------------
-TARGET_WATCHLIST = [
-    "AAPL", "MSFT", "NVDA", "AMD", "AVGO", "INTC", "QCOM", "CSCO", "ORCL", "IBM",
-    "ACN", "ADBE", "CRM", "TXN", "MA", "V", "PYPL", "NOW", "MU", "NFLX",
-    "XOM", "CVX", "COP", "EOG", "SLB", "OXY", "PSX", "MPC", "KMI", "PXD",
-    "JNJ", "UNH", "PFE", "MRK", "LLY", "ABBV", "TMO", "DHR", "BMY", "CVS"
-]
+TARGET_WATCHLIST = config.TARGET_WATCHLIST
 
 @st.cache_resource
 def get_clients():
@@ -153,7 +139,8 @@ with st.sidebar:
 
     st.markdown("### ⚙️ System Profile")
     st.markdown(f"- **Broker:** `{config.BROKER.upper()}`")
-    st.markdown(f"- **Mode:** `{'LIVE' if config.ENABLE_LIVE_TRADING else 'PAPER SAFE'}`")
+    st.markdown(f"- **Account:** `{'PAPER' if config.ALPACA_PAPER else 'LIVE MONEY'}`")
+    st.markdown(f"- **Order routing:** `{'ON' if config.ENABLE_LIVE_TRADING else 'OFF'}`")
     st.markdown(f"- **Regime Filter:** `{'ACTIVE' if config.ENABLE_REGIME_SWITCH else 'OFF'}`")
     st.markdown(f"- **Max Positions:** `{config.MAX_OPEN_POSITIONS}`")
     st.markdown("---")
@@ -199,16 +186,7 @@ for p in positions:
             "pl_pct": pl_pct
         }
 
-# KPI Ribbon
-kpi1, kpi2, kpi3, kpi4, kpi5 = st.columns(5)
-kpi1.metric("Account Equity", f"${equity:,.2f}")
-kpi2.metric("Buying Power", f"${buying_power:,.2f}")
-kpi3.metric("Open Positions", f"{len(pos_map)} / {config.MAX_OPEN_POSITIONS}")
-kpi4.metric("Market Status", "OPEN" if is_open else "CLOSED", delta="Execution Active" if is_open else "Queued", delta_color="normal" if is_open else "off")
-total_unrealized = sum(p["unrealized_pl"] for p in pos_map.values())
-kpi5.metric("Unrealized P&L", f"${total_unrealized:+,.2f}")
 
-st.markdown("###")
 
 # ---------------------------------------------------------
 # Scan Engine: Signals Detection
@@ -284,12 +262,17 @@ for symbol in TARGET_WATCHLIST:
 # ---------------------------------------------------------
 # Tabs: Workflow Navigation
 # ---------------------------------------------------------
-tab_action, tab_positions, tab_screener, tab_logs = st.tabs([
-    f"⚡ Action Desk ({len(entry_suggestions) + len(exit_suggestions)})",
-    f"💼 Active Portfolio ({len(pos_map)})",
-    f"📊 Strategy Scanner ({len(neutral_tape)})",
-    "📜 Bot Telemetry Logs"
+tab_live, tab_action, tab_positions, tab_screener, tab_logs = st.tabs([
+    "Overview",
+    f"Action Desk ({len(entry_suggestions) + len(exit_suggestions)})",
+    f"Positions ({len(pos_map)})",
+    f"Swing Scanner ({len(neutral_tape)})",
+    "Bot Logs"
 ])
+
+# --- TAB 0: LIVE PORTFOLIO ---
+with tab_live:
+    portfolio_view.render(TARGET_WATCHLIST)
 
 # --- TAB 1: ACTION DESK ---
 with tab_action:

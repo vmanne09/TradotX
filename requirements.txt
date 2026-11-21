@@ -1,4 +1,8 @@
-alpaca-py>=0.27.0
-pandas==2.2.1
+# Versions match the tested local .venv
+alpaca-py==0.43.4
+numpy==2.4.6
+pandas==3.0.3
 python-dotenv==1.0.1
-robin-stocks
+requests==2.34.2
+robin-stocks==3.4.0
+streamlit==1.58.0
