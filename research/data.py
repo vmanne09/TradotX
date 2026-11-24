@@ -1,4 +1,4 @@
-"""Historical market data for replays, cached as parquet under data_cache/.
+"""Historical market data for replays, cached as parquet under the data cache (see paths.py).
 
 Uses Alpaca's consolidated SIP feed (free for data older than 15 minutes), split-adjusted
 daily bars and raw 1-minute bars. Repeat runs read from disk instead of re-downloading.
@@ -12,12 +12,13 @@ from pathlib import Path
 import pandas as pd
 
 import config
+import paths
 from alpaca.data.enums import Adjustment, DataFeed
 from alpaca.data.historical import StockHistoricalDataClient
 from alpaca.data.requests import StockBarsRequest
 from alpaca.data.timeframe import TimeFrame
 
-CACHE = Path(__file__).resolve().parent.parent / "data_cache"
+CACHE = paths.CACHE
 ET = "America/New_York"
 CHUNK = 1000
 

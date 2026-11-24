@@ -9,6 +9,7 @@ import engine
 import indicators
 import database
 import portfolio_view
+import ticker_view
 
 from alpaca.data.historical import StockHistoricalDataClient
 from alpaca.data.requests import StockBarsRequest
@@ -133,7 +134,7 @@ with st.sidebar:
     st.caption("Institutional Quantitative Desk")
     st.markdown("---")
     
-    if st.button("🔄 Force Refresh Signals", use_container_width=True, type="primary"):
+    if st.button("🔄 Force Refresh Signals", width="stretch", type="primary"):
         st.cache_data.clear()
         st.rerun()
 
@@ -262,8 +263,9 @@ for symbol in TARGET_WATCHLIST:
 # ---------------------------------------------------------
 # Tabs: Workflow Navigation
 # ---------------------------------------------------------
-tab_live, tab_action, tab_positions, tab_screener, tab_logs = st.tabs([
+tab_live, tab_lookup, tab_action, tab_positions, tab_screener, tab_logs = st.tabs([
     "Overview",
+    "Ticker Lookup",
     f"Action Desk ({len(entry_suggestions) + len(exit_suggestions)})",
     f"Positions ({len(pos_map)})",
     f"Swing Scanner ({len(neutral_tape)})",
@@ -273,6 +275,10 @@ tab_live, tab_action, tab_positions, tab_screener, tab_logs = st.tabs([
 # --- TAB 0: LIVE PORTFOLIO ---
 with tab_live:
     portfolio_view.render(TARGET_WATCHLIST)
+
+# --- TICKER LOOKUP ---
+with tab_lookup:
+    ticker_view.render(data_client)
 
 # --- TAB 1: ACTION DESK ---
 with tab_action:
@@ -312,7 +318,7 @@ with tab_action:
                         f"⚡ Execute Buy Bracket: {plan['qty']} {sym} @ ~${s['price']:,.2f}",
                         key=f"buy_btn_{sym}",
                         disabled=btn_disabled,
-                        use_container_width=True,
+                        width="stretch",
                         type="primary"
                     ):
                         try:
@@ -355,7 +361,7 @@ with tab_action:
                     if x["pending"]:
                         st.warning(f"An exit order is already pending for {sym}.")
                     else:
-                        if st.button(f"🛑 Close Position ({x['qty']:g} {sym})", key=f"exit_btn_{sym}", use_container_width=True):
+                        if st.button(f"🛑 Close Position ({x['qty']:g} {sym})", key=f"exit_btn_{sym}", width="stretch"):
                             try:
                                 order = trading_broker.submit_exit_order(sym, x["signed_qty"], position_side=x["side"])
                                 st.success(f"Exit order sent for {sym}!")
@@ -381,7 +387,7 @@ with tab_positions:
                 "Unrealized P&L": f"${data['unrealized_pl']:+,.2f}",
                 "Return (%)": f"{data['pl_pct']:+.2f}%"
             })
-        st.dataframe(pd.DataFrame(pos_rows), use_container_width=True, hide_index=True)
+        st.dataframe(pd.DataFrame(pos_rows), width="stretch", hide_index=True)
 
 # --- TAB 3: STRATEGY SCANNER ---
 with tab_screener:
@@ -393,16 +399,16 @@ with tab_screener:
         df_tape["RVOL"] = df_tape["rvol"].round(2)
         df_tape["Regime"] = df_tape["regime"].str.upper()
         df_tape = df_tape[["symbol", "Price", "RSI (14)", "RVOL", "Regime"]].rename(columns={"symbol": "Ticker"})
-        st.dataframe(df_tape, use_container_width=True, hide_index=True)
+        st.dataframe(df_tape, width="stretch", hide_index=True)
 
 # --- TAB 4: BOT TELEMETRY LOGS ---
 with tab_logs:
     st.subheader("System Telemetry Logs")
     try:
         with sqlite3.connect(database.DB_NAME, timeout=10) as conn:
-            logs_df = pd.read_sql_query("SELECT timestamp, message FROM bot_logs ORDER BY id DESC LIMIT 50", conn)
+            logs_df = pd.read_sql_query("SELECT timestamp, message FROM bot_logs ORDER BY id DESC LIMIT 200", conn)
         if not logs_df.empty:
-            st.dataframe(logs_df, use_container_width=True, hide_index=True)
+            st.dataframe(logs_df, width="stretch", hide_index=True)
         else:
             st.info("No system activity logs recorded yet.")
     except Exception as exc:

@@ -510,10 +510,10 @@ def render(watchlist):
             _card_title(f"Performance vs S&P 500 · {range_key}",
                         f"Portfolio {p_chg:+.2f}% · SPY {b_chg:+.2f}% · both indexed to 0% at the start")
             if len(hist) or len(bench):
-                st.altair_chart(performance_chart(hist, bench), use_container_width=True)
+                st.altair_chart(performance_chart(hist, bench), width="stretch")
             with st.expander("Data table"):
                 st.dataframe(hist.assign(time=hist["time"].dt.strftime("%Y-%m-%d %H:%M")).iloc[::-1],
-                             hide_index=True, use_container_width=True)
+                             hide_index=True, width="stretch")
         with right:
             with st.container(border=True):
                 _card_title("Weekly risk governor", "New entries pause at either limit")
@@ -544,12 +544,12 @@ def render(watchlist):
                     "Return %": float(p.get("unrealized_plpc") or 0) * 100,
                     "Today %": float(p.get("change_today") or 0) * 100,
                 } for p in positions])
-                st.altair_chart(pnl_chart(pos_df), use_container_width=True)
+                st.altair_chart(pnl_chart(pos_df), width="stretch")
                 with st.expander("Positions table"):
                     st.dataframe(pos_df.style.format({
                         "Shares": "{:g}", "Avg Entry": "${:,.2f}", "Price": "${:,.2f}", "Market Value": "${:,.2f}",
                         "Unrealized P&L": "{:+,.2f}", "Return %": "{:+.2f}%", "Today %": "{:+.2f}%"}),
-                        hide_index=True, use_container_width=True)
+                        hide_index=True, width="stretch")
 
         # ---- stock / crypto chart, same style ----
         with st.container(border=True):
@@ -591,7 +591,7 @@ def render(watchlist):
             if gainers.empty:
                 st.markdown("<div class='tx-empty'>No stocks pass the filters right now.</div>", unsafe_allow_html=True)
             else:
-                st.altair_chart(gainers_chart(gainers), use_container_width=True)
+                st.altair_chart(gainers_chart(gainers), width="stretch")
         with h, st.container(border=True):
             moves = _watchlist_moves(tuple(watchlist))
             if moves.empty:
@@ -600,7 +600,7 @@ def render(watchlist):
             else:
                 up = int((moves["Change %"] > 0).sum())
                 _card_title("Swing watchlist · day change", f"{up} up · {len(moves) - up} down")
-                st.altair_chart(heatmap_chart(moves), use_container_width=True)
+                st.altair_chart(heatmap_chart(moves), width="stretch")
 
         # ---- crypto: market heatmap + bot trades ----
         if config.CRYPTO_ENABLED:
@@ -613,7 +613,7 @@ def render(watchlist):
                 else:
                     up = int((cmoves["Change %"] > 0).sum())
                     _card_title("Crypto · 24h change", f"{up} up · {len(cmoves) - up} down · trades 24/7")
-                    st.altair_chart(heatmap_chart(cmoves, columns=6), use_container_width=True)
+                    st.altair_chart(heatmap_chart(cmoves, columns=6), width="stretch")
             with ct, st.container(border=True):
                 since = (pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=2)).timestamp()
                 rows = _crypto_rows("status='open' OR opened_at>=? ORDER BY opened_at DESC", (since,))
@@ -629,7 +629,7 @@ def render(watchlist):
                                        "exit_price", "exit_reason", "realized_pl", "ack_ms"]].rename(columns={
                         "entry_price": "entry", "stop_price": "stop", "peak_price": "peak", "exit_price": "exit",
                         "exit_reason": "reason", "realized_pl": "P&L", "ack_ms": "ack ms"}),
-                        hide_index=True, use_container_width=True)
+                        hide_index=True, width="stretch")
 
         # ---- 5. momentum trades ----
         today = pd.Timestamp.now(tz=ET).date().isoformat()
@@ -645,6 +645,6 @@ def render(watchlist):
                                   "slippage %", "quote_age_ms", "ack_ms", "breakeven_set"]].rename(columns={
                     "decision_price": "decided at", "limit_price": "limit", "fill_price": "filled at",
                     "quote_age_ms": "quote age ms", "ack_ms": "order ack ms", "breakeven_set": "stop at breakeven"}),
-                    hide_index=True, use_container_width=True)
+                    hide_index=True, width="stretch")
 
     live()

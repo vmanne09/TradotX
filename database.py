@@ -1,7 +1,9 @@
 import sqlite3
 import os
 
-DB_NAME = os.getenv("TRADOTX_DB_NAME", "tradotx.db")
+import paths
+
+DB_NAME = paths.db_path()  # outside OneDrive on Windows; see paths.py
 
 
 def initialize_database():

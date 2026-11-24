@@ -35,15 +35,22 @@ WEEKLY_STATE = {
 POSITION_STATE = {}
 
 
+LOG_KEEP_ROWS = 2000       # dashboard "Bot Logs" history (was 50: a busy hour pushed out trades)
+LOG_PRUNE_EVERY = 100      # prune in batches instead of on every insert
+_log_writes = 0
+
+
 def log_bot_activity(message_text: str):
     """Sanitize and persist activity logs to SQLite and console."""
-    safe_text = ''.join(ch for ch in message_text if ord(ch) < 128)
+    global _log_writes
+    safe_text = ''.join(ch for ch in message_text if ord(ch) < 128).strip()
     try:
         with sqlite3.connect(DB_NAME, timeout=30) as conn:
-            cur = conn.cursor()
             t_stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            cur.execute("INSERT INTO bot_logs (timestamp, message) VALUES (?, ?)", (t_stamp, safe_text))
-            cur.execute("DELETE FROM bot_logs WHERE id NOT IN (SELECT id FROM bot_logs ORDER BY id DESC LIMIT 50)")
+            conn.execute("INSERT INTO bot_logs (timestamp, message) VALUES (?, ?)", (t_stamp, safe_text))
+            _log_writes += 1
+            if _log_writes % LOG_PRUNE_EVERY == 1:
+                conn.execute("DELETE FROM bot_logs WHERE id <= (SELECT MAX(id) FROM bot_logs) - ?", (LOG_KEEP_ROWS,))
     except Exception as exc:
         print(f"[Log Write Error] {exc}")
     print(f"[TradotX Pulse] {safe_text}")
@@ -148,6 +155,43 @@ def swing_stress_active() -> bool:
     return stressed
 
 
+BAR_CACHE = {"at": 0.0, "day": None, "data": {}}
+BAR_CACHE_SEC = 900  # daily bars barely change intraday; refresh history every 15 min, prices every cycle
+
+
+def get_swing_bars(symbols: list[str], live: bool = True) -> dict[str, pd.DataFrame]:
+    """Daily history (cached 15 min) with the latest trade price overlaid on today's bar.
+    One light latest-trade call per cycle instead of 120 days x 40 symbols of bars every 30s."""
+    today = datetime.now().date()
+    if not BAR_CACHE["data"] or BAR_CACHE["day"] != today or time.time() - BAR_CACHE["at"] > BAR_CACHE_SEC:
+        fresh = fetch_historical_bars(symbols)
+        if fresh:
+            BAR_CACHE.update(at=time.time(), day=today, data=fresh)
+    data = {s: df.copy() for s, df in BAR_CACHE["data"].items()}
+    if not live:
+        return data  # market closed: keep the official close, not after-hours prints
+    try:
+        from alpaca.data.enums import DataFeed
+        from alpaca.data.requests import StockLatestTradeRequest
+        trades = data_client.get_stock_latest_trade(StockLatestTradeRequest(
+            symbol_or_symbols=list(data), feed=DataFeed(config.DATA_FEED)))
+    except Exception:
+        return data  # fall back to the cached bars' closes
+    for sym, tr in (trades or {}).items():
+        df = data.get(sym)
+        if df is None or df.empty or not getattr(tr, "price", None):
+            continue
+        last_day = df.index[-1].tz_convert("America/New_York").date()
+        if pd.Timestamp(tr.timestamp).tz_convert("America/New_York").date() != last_day:
+            continue  # a new session's first trade before the bar exists: wait for the next history refresh
+        i = df.index[-1]
+        price = float(tr.price)
+        df.loc[i, "close"] = price
+        df.loc[i, "high"] = max(float(df.loc[i, "high"]), price)
+        df.loc[i, "low"] = min(float(df.loc[i, "low"]), price)
+    return data
+
+
 def fetch_historical_bars(symbols: list[str]) -> dict[str, pd.DataFrame]:
     """Batch-fetch market data across target symbols to minimize API roundtrips."""
     lookback = datetime.now() - timedelta(days=120)
@@ -176,20 +220,45 @@ def fetch_historical_bars(symbols: list[str]) -> dict[str, pd.DataFrame]:
     return data_map
 
 
-def run_trading_strategy_cycle():
+PULSE_STATE = {"hour": None, "summary": None}
+
+
+def _log_pulse(summary: str):
+    """Log the swing heartbeat once an hour, or when its state changes, instead of every 30s."""
+    hour = datetime.now().strftime("%Y-%m-%d %H")
+    if PULSE_STATE["hour"] != hour or PULSE_STATE["summary"] != summary:
+        PULSE_STATE.update(hour=hour, summary=summary)
+        log_bot_activity(summary)
+
+
+def _entry_time(symbol: str) -> datetime:
+    """When we bought a held symbol (from the trades table), so hold-time rules survive restarts."""
+    try:
+        with sqlite3.connect(DB_NAME, timeout=10) as conn:
+            row = conn.execute("SELECT MAX(timestamp) FROM trades WHERE symbol=?", (symbol,)).fetchone()
+        if row and row[0]:
+            return datetime.fromisoformat(str(row[0])) + datetime.now().astimezone().utcoffset()  # stored in UTC
+    except (sqlite3.Error, ValueError):
+        pass
+    return datetime.now()
+
+
+def run_trading_strategy_cycle(market_clock=None):
     """Main strategy execution loop."""
     time_str = datetime.now().strftime('%H:%M:%S')
-    log_bot_activity(f"🔄 Strategy Evaluation Pulse Started ({len(TARGET_WATCHLIST)} symbols)")
 
     open_pos_map = get_open_position_qty_map()
-    pending_exit_symbols = trading_broker.get_open_exit_order_symbols()
+    pending_exit_symbols = trading_broker.get_open_exit_order_symbols() if open_pos_map else set()
     account_info = trading_broker.get_account()
-    market_clock = trading_broker.get_clock()
-    
+    market_clock = market_clock or trading_broker.get_clock()
+
     can_open_entries, guard_reason, risk_mode = evaluate_weekly_governor(account_info)
-    if can_open_entries and swing_stress_active():
+    stressed = can_open_entries and swing_stress_active()
+    if stressed:
         can_open_entries = False
-    bars_data = fetch_historical_bars(TARGET_WATCHLIST)
+    _log_pulse(f"Swing check: {len(TARGET_WATCHLIST)} symbols, {len(open_pos_map)} held, entries "
+               + ("open" if can_open_entries else f"paused ({'market stress' if stressed else guard_reason})"))
+    bars_data = get_swing_bars(TARGET_WATCHLIST, live=bool(getattr(market_clock, "is_open", False)))
     open_position_count = sum(1 for p in open_pos_map.values() if p.get("qty", 0) > 0)
 
     with sqlite3.connect(DB_NAME, timeout=30) as conn:
@@ -223,7 +292,7 @@ def run_trading_strategy_cycle():
                         continue
 
                     state = POSITION_STATE.setdefault(symbol, {
-                        "entry_time": datetime.now(), 
+                        "entry_time": _entry_time(symbol), 
                         "peak_price": current_price, 
                         "breakeven_armed": False
                     })
@@ -391,15 +460,24 @@ def acquire_single_instance_lock():
     return lock
 
 
+LOG_MAX_BYTES = 5_000_000
+
+
 def route_output_to_logfile():
     """Under pythonw (no console) stdout is None; send prints to a size-capped log file instead."""
-    if sys.stdout is not None:
+    if sys.stdout is not None and not getattr(sys.stdout, "_tradotx_log", False):
         return
-    os.makedirs("logs", exist_ok=True)
-    path = os.path.join("logs", "bot.log")
-    if os.path.exists(path) and os.path.getsize(path) > 5_000_000:
-        os.replace(path, path + ".1")
-    sys.stdout = sys.stderr = open(path, "a", buffering=1, encoding="utf-8")
+    import paths
+    path = paths.LOGS / "bot.log"
+    if path.exists() and path.stat().st_size > LOG_MAX_BYTES:
+        if getattr(sys.stdout, "_tradotx_log", False):
+            sys.stdout.close()
+        os.replace(path, str(path) + ".1")  # keep one previous file; at most ~10 MB on disk
+    if getattr(sys.stdout, "_tradotx_log", False) and not sys.stdout.closed:
+        return
+    f = open(path, "a", buffering=1, encoding="utf-8")
+    f._tradotx_log = True
+    sys.stdout = sys.stderr = f
 
 
 def write_heartbeat(market_open: bool, started_at: str):
@@ -414,13 +492,51 @@ def write_heartbeat(market_open: bool, started_at: str):
         pass
 
 
-def next_sleep(clock) -> float:
-    """Fast ticks only while momentum entries are live; slow everywhere else."""
+TOP_ODDS_JOB = {"thread": None, "last_try": None}
+
+
+def maybe_refresh_top_odds(market_open: bool):
+    """Rebuild the Top-10 rankings once per weekday after the close, in the background."""
+    import threading
+    from pathlib import Path
+    now_et = pd.Timestamp.now(tz="America/New_York")
+    if market_open or now_et.weekday() >= 5 or now_et.hour < 17:
+        return
+    today = now_et.date().isoformat()
+    job = TOP_ODDS_JOB
+    if job["last_try"] == today or (job["thread"] and job["thread"].is_alive()):
+        return
+    path = Path(__file__).resolve().parent / "models" / "top_odds.json"
+    try:
+        import json
+        if path.exists() and json.loads(path.read_text(encoding="utf-8")).get("as_of", "")[:10] >= today:
+            job["last_try"] = today
+            return
+    except Exception:
+        pass
+    job["last_try"] = today
+
+    def work():
+        try:
+            from research import top_odds
+            for key in top_odds.PROFILES:
+                model = top_odds.run(key, log=lambda m: None)
+                log_bot_activity(f"{model['title']} list refreshed: {', '.join(t['symbol'] for t in model['top'])}")
+        except Exception as exc:
+            log_bot_activity(f"Top-10 ranking refresh failed (will retry tomorrow): {exc}")
+
+    job["thread"] = threading.Thread(target=work, name="top-odds", daemon=True)
+    job["thread"].start()
+
+
+def next_sleep(clock, momentum_strategy=None) -> float:
+    """Fast ticks only while momentum entries are live and allowed; slow everywhere else."""
     if not clock.is_open:
         until_open = (clock.next_open - clock.timestamp).total_seconds()
         return max(5.0, min(60.0, until_open))
     hhmm = clock.timestamp.strftime("%H:%M")
-    if config.MOMENTUM_ENABLED and "09:30" <= hhmm < config.MOMENTUM_ENTRY_END:
+    active = momentum_strategy is not None and momentum_strategy.can_trade()
+    if config.MOMENTUM_ENABLED and active and "09:30" <= hhmm < config.MOMENTUM_ENTRY_END:
         return config.MOMENTUM_TICK_SEC
     return config.MOMENTUM_IDLE_TICK_SEC
 
@@ -467,6 +583,7 @@ if __name__ == "__main__":
     last_crypto_tick = 0.0
     started_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     last_swing_cycle = 0.0
+    last_log_check = time.time()
     while True:
         try:
             clock = market.current()
@@ -481,7 +598,7 @@ if __name__ == "__main__":
         if time.time() - last_swing_cycle >= swing_every:
             last_swing_cycle = time.time()
             try:
-                run_trading_strategy_cycle()
+                run_trading_strategy_cycle(clock)
             except Exception as exc:
                 log_bot_activity(f"Swing cycle error (will retry): {exc}")
 
@@ -498,7 +615,16 @@ if __name__ == "__main__":
             except Exception as exc:
                 log_bot_activity(f"Crypto tick error (will retry): {exc}")
 
-        sleep_for = next_sleep(clock)
+        try:
+            maybe_refresh_top_odds(clock.is_open)
+        except Exception as exc:
+            log_bot_activity(f"Top-10 refresh check failed: {exc}")
+
+        if time.time() - last_log_check > 3600:
+            last_log_check = time.time()
+            route_output_to_logfile()  # rotates bot.log if it passed the size cap
+
+        sleep_for = next_sleep(clock, momentum_strategy)
         if crypto_strategy:
             sleep_for = min(sleep_for, config.CRYPTO_TICK_SEC)
         time.sleep(sleep_for)

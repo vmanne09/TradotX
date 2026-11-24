@@ -30,7 +30,7 @@ powershell -ExecutionPolicy Bypass -File desktop\install.ps1 -AutoStart
 - **Docker:** opt-in alternative (`docker compose --profile docker up -d`). Don't run it alongside the
   Windows bot.
 
-Logs: `logs\bot.log`, `logs\dashboard.log`; trades and state: `tradotx.db`.
+Runtime data lives outside the OneDrive-synced repo, in `%USERPROFILE%\.tradotx` (override with `TRADOTX_DATA_DIR`): logs `logs\bot.log` and `logs\dashboard.log` (each capped at ~5 MB plus one previous file), trades and state in `tradotx.db`, and the research cache in `data_cache\`.
 
 ## Tests
 ```powershell

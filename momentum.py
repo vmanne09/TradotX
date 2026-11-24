@@ -100,6 +100,16 @@ class EVFilter:
         ev, n = model_ev(self.model, {"gap": gap, "minutes": minutes})
         return ev >= config.MOMENTUM_MIN_EV_PCT, ev, n
 
+    def any_allowed(self) -> bool:
+        """False when no setup in the EV model clears the bar, i.e. every entry would be blocked."""
+        if not config.MOMENTUM_EV_FILTER:
+            return True
+        self._load()
+        if not self.model:
+            return True
+        evs = [b["ev"] for b in self.model.get("buckets", {}).values()] + [self.model.get("overall_ev", 0)]
+        return max(evs) >= config.MOMENTUM_MIN_EV_PCT
+
 
 def ensure_tables():
     with sqlite3.connect(database.DB_NAME, timeout=30) as conn:
@@ -133,6 +143,7 @@ class MomentumStrategy:
         self._last_scan = 0.0
         self.ev_filter = EVFilter()
         self._ev_skipped = set()
+        self._paused_logged = None
         ensure_tables()
 
     # ---------- state ----------
@@ -147,6 +158,9 @@ class MomentumStrategy:
             conn.execute(f"UPDATE momentum_positions SET {sets} WHERE symbol=? AND trade_date=?",
                          (*fields.values(), symbol, trade_date))
 
+    def can_trade(self) -> bool:
+        return config.MOMENTUM_ENABLED and self.ev_filter.any_allowed()
+
     # ---------- main tick ----------
     def tick(self, account, clock, can_open_entries: bool):
         if not config.MOMENTUM_ENABLED:
@@ -158,6 +172,16 @@ class MomentumStrategy:
         self._manage_open(clock, today)
 
         if not clock.is_open:
+            return
+
+        # The full-market sweep costs ~7 API calls a scan plus a live stream. Skip it entirely while the
+        # EV model blocks every setup (it reloads automatically when the model file changes).
+        if not self.ev_filter.any_allowed():
+            if self._paused_logged != today:
+                self._paused_logged = today
+                self.log("Momentum scanning paused: no setup in the EV model has a positive edge "
+                         "(rerun `python -m research.run momentum` to update it).")
+                self.stream.set_symbols([])
             return
 
         if time.time() - self._last_scan >= config.MOMENTUM_SCAN_INTERVAL_SEC and in_window(

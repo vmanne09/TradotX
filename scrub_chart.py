@@ -10,7 +10,7 @@ and never round-trips to the Python server.
 """
 import json
 
-import streamlit.components.v1 as components
+import streamlit as st
 
 UP = "#0ca30c"
 DOWN = "#e66767"
@@ -153,4 +153,4 @@ def scrub_chart(values, labels, baseline, *, label="", period_label="", slots=No
             .replace("__UP__", UP).replace("__DOWN__", DOWN).replace("__NEUTRAL__", NEUTRAL)
             .replace("__BG__", bg).replace("__CHART_H__", str(height))
             .replace("__VALUE_SIZE__", str(value_size)))
-    components.html(html, height=height + value_size + 70)
+    st.iframe(html, height=height + value_size + 70)

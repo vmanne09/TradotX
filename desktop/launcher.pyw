@@ -16,7 +16,11 @@ from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parent.parent
 PYTHONW = ROOT / ".venv" / "Scripts" / "pythonw.exe"
-LOGS = ROOT / "logs"
+sys.path.insert(0, str(ROOT))
+import paths  # noqa: E402  (runtime data lives outside OneDrive)
+
+LOGS = paths.LOGS
+LOG_MAX_BYTES = 5_000_000
 DASH_PORT = 8501
 BOT_LOCK_PORT = int(os.getenv("TRADOTX_BOT_LOCK_PORT", "47650"))
 EDGE_PATHS = [
@@ -43,8 +47,11 @@ def bot_running() -> bool:
 
 
 def log_file(name: str):
-    LOGS.mkdir(exist_ok=True)
-    return open(LOGS / name, "a", encoding="utf-8")
+    LOGS.mkdir(parents=True, exist_ok=True)
+    path = LOGS / name
+    if path.exists() and path.stat().st_size > LOG_MAX_BYTES:
+        os.replace(path, str(path) + ".1")  # keep one previous file
+    return open(path, "a", encoding="utf-8")
 
 
 def ensure_bot():
