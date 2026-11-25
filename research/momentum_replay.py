@@ -178,8 +178,9 @@ def _simulate_day(day, p: Params, prepared, info, spy, max_price, costs) -> list
 
 
 def run_variants(variants: dict, days: int = 60, equity: float = 1000.0, costs: Costs | None = None,
-                 universe=None, log=print) -> dict:
-    """Replay several rule variants over the same last `days` trading days.
+                 universe=None, log=print, end: date | None = None, skip_days=()) -> dict:
+    """Replay several rule variants over the same last `days` trading days up to `end` (default
+    yesterday; today only once its data is final), leaving out `skip_days`.
     Returns {variant_name: trades DataFrame}."""
     costs = costs or Costs()
     data = HistoricalData(log=log)
@@ -187,7 +188,7 @@ def run_variants(variants: dict, days: int = 60, equity: float = 1000.0, costs: 
         import scanner
         universe = scanner.MarketScanner(config.API_KEY, config.SECRET_KEY, config.DATA_API_KEY,
                                          config.DATA_SECRET_KEY, log=lambda m: None).refresh_universe(force=True)
-    end = date.today() - timedelta(days=1)
+    end = end or date.today() - timedelta(days=1)
     start = end - timedelta(days=int(days * 1.5) + 40)
     daily = data.daily(list(universe) + ["SPY"], start, end, tag=f"mom{len(universe)}")
     daily = daily.sort_values(["symbol", "date"])
@@ -198,6 +199,7 @@ def run_variants(variants: dict, days: int = 60, equity: float = 1000.0, costs: 
                     (daily["low"] - daily["prev_close"]).abs()], axis=1).max(axis=1)
     daily["atr_pct"] = tr.groupby(daily["symbol"]).transform(lambda s: s.shift(1).rolling(14).mean()) / daily["prev_close"]
     trading_days = sorted(daily.loc[daily["symbol"] == "SPY", "date"].unique())[-days:]
+    trading_days = [d for d in trading_days if d not in set(skip_days)]
 
     max_price = min(config.MOMENTUM_MAX_PRICE, equity * config.MOMENTUM_MAX_PRICE_EQUITY_PCT)
     min_gap = min(p.min_gap for p in variants.values())

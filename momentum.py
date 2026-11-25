@@ -194,7 +194,9 @@ class MomentumStrategy:
 
     def _scan(self, equity: float):
         self._last_scan = time.time()
-        found = [c for c in self.scanner.scan(equity) if c.symbol not in self.watchlist]
+        import uptrend
+        skip = self.watchlist | uptrend.owned_symbols()  # other strategies' names
+        found = [c for c in self.scanner.scan(equity) if c.symbol not in skip]
         self.shortlist = found[: config.MOMENTUM_STREAM_SYMBOLS]
         self.stream.set_symbols([c.symbol for c in self.shortlist])
         s = self.scanner.last_stats

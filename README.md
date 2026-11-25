@@ -7,7 +7,10 @@ Automated paper-trading bot for Alpaca with a desktop dashboard.
 |---|---|---|---|
 | Swing | 40-stock watchlist (`config.TARGET_WATCHLIST`), RSI pullbacks, bracket orders | Market hours | `main.py`, `indicators.py`, `engine.py` |
 | Momentum | Top gainers from a full-market scan (~6k common stocks), intraday | 09:32-11:00 ET entries, flat by 15:50 | `scanner.py`, `quote_stream.py`, `momentum.py` |
+| Steady Uptrend | Top 5 of the daily Steady Uptrend ranking (`models/top_odds.json`), fractional shares, held 21 trading days, wide volatility-based stop | Buys after 09:45 ET; pauses if the ranking is stale or stops beating the average stock out of sample | `uptrend.py`, `research/top_odds.py` |
 | Crypto | USD pairs, 4h breakouts, server-side stops | 24/7 (off by default: `TRADOTX_CRYPTO_ENABLED`) | `crypto.py` |
+
+The dashboard's **Results** tab compares the account with SPY since the first trade and scores each strategy's closed trades (win rate, average return, SPY over the same dates, total P&L), built from Alpaca's filled orders.
 
 Risk limits shared across strategies: weekly profit lock and drawdown brake (`main.py`), plus per-strategy
 position caps and budgets (`config.py`, all overridable with `TRADOTX_*` variables in `.env`).

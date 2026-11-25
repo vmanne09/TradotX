@@ -529,6 +529,8 @@ def render(watchlist):
         # ---- 3. positions ----
         with st.container(border=True):
             momentum_syms = set(_momentum_rows("status IN ('pending','open')").get("symbol", pd.Series()).tolist())
+            import uptrend
+            uptrend_syms = uptrend.owned_symbols()
             _card_title("Open positions · live P&L", "Blue = gain, red = loss; values are signed")
             if not positions:
                 st.markdown("<div class='tx-empty'>No open positions yet. Bars appear here as soon as the bot buys."
@@ -537,7 +539,8 @@ def render(watchlist):
                 pos_df = pd.DataFrame([{
                     "Symbol": p["symbol"],
                     "Strategy": ("Crypto" if p.get("asset_class") == "crypto"
-                                 else "Momentum" if p["symbol"] in momentum_syms else "Swing"),
+                                 else "Momentum" if p["symbol"] in momentum_syms
+                                 else "Steady Uptrend" if p["symbol"] in uptrend_syms else "Swing"),
                     "Shares": float(p["qty"]), "Avg Entry": float(p["avg_entry_price"]),
                     "Price": float(p.get("current_price") or 0), "Market Value": float(p.get("market_value") or 0),
                     "Unrealized P&L": float(p.get("unrealized_pl") or 0),

@@ -181,6 +181,27 @@ MOMENTUM_BREAKEVEN_TRIGGER_PCT = float(os.getenv("TRADOTX_MOMENTUM_BREAKEVEN_TRI
 MOMENTUM_EV_FILTER = os.getenv("TRADOTX_MOMENTUM_EV_FILTER", "true").strip().lower() == "true"
 MOMENTUM_MIN_EV_PCT = float(os.getenv("TRADOTX_MOMENTUM_MIN_EV_PCT", "0.001"))  # +0.10% per trade after costs
 
+# Steady Uptrend strategy (uptrend.py): holds the top-ranked names from models/top_odds.json for a month.
+UPTREND_ENABLED = os.getenv("TRADOTX_UPTREND_ENABLED", "true").strip().lower() == "true"
+UPTREND_MAX_POSITIONS = int(os.getenv("TRADOTX_UPTREND_MAX_POSITIONS", "5"))
+UPTREND_BUDGET_FRACTION = float(os.getenv("TRADOTX_UPTREND_BUDGET_FRACTION", "0.50"))  # of equity, all slots
+UPTREND_HOLD_SESSIONS = int(os.getenv("TRADOTX_UPTREND_HOLD_SESSIONS", "21"))  # the validated 1-month horizon
+UPTREND_STOP_SIGMA = float(os.getenv("TRADOTX_UPTREND_STOP_SIGMA", "2.0"))  # x the stock's typical monthly move
+UPTREND_STOP_MIN_PCT = float(os.getenv("TRADOTX_UPTREND_STOP_MIN_PCT", "0.08"))
+UPTREND_STOP_MAX_PCT = float(os.getenv("TRADOTX_UPTREND_STOP_MAX_PCT", "0.20"))
+UPTREND_ENTRY_AFTER = os.getenv("TRADOTX_UPTREND_ENTRY_AFTER", "09:45")  # ET; skip the opening auction swings
+UPTREND_EXIT_AFTER = os.getenv("TRADOTX_UPTREND_EXIT_AFTER", "15:30")    # ET; sell near the close on the due date
+UPTREND_MAX_LIST_AGE_DAYS = int(os.getenv("TRADOTX_UPTREND_MAX_LIST_AGE_DAYS", "4"))
+UPTREND_REQUIRE_PROVEN = os.getenv("TRADOTX_UPTREND_REQUIRE_PROVEN", "true").strip().lower() == "true"
+UPTREND_STRESS_PAUSE = os.getenv("TRADOTX_UPTREND_STRESS_PAUSE", "false").strip().lower() == "true"
+UPTREND_MAX_PRICE_DRIFT_PCT = float(os.getenv("TRADOTX_UPTREND_MAX_PRICE_DRIFT_PCT", "0.15"))
+UPTREND_MIN_ORDER_USD = float(os.getenv("TRADOTX_UPTREND_MIN_ORDER_USD", "20"))
+
+# --- Session simulator (Results tab): replays the momentum rules after each close, no orders ---
+SIM_ENABLED = os.getenv("TRADOTX_SIM_ENABLED", "true").strip().lower() == "true"
+SIM_EQUITY = float(os.getenv("TRADOTX_SIM_EQUITY", "1000"))  # simulated account per session
+SIM_LOOKBACK_DAYS = int(os.getenv("TRADOTX_SIM_LOOKBACK_DAYS", "20"))  # history kept filled in
+
 # 24/7 crypto breakout strategy (Alpaca crypto, USD pairs). Separate budget and daily brake.
 CRYPTO_ENABLED = os.getenv("TRADOTX_CRYPTO_ENABLED", "true").strip().lower() == "true"
 CRYPTO_PAIRS = [p.strip() for p in os.getenv("TRADOTX_CRYPTO_PAIRS", "").split(",") if p.strip()]  # empty = all

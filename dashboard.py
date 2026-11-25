@@ -9,6 +9,8 @@ import engine
 import indicators
 import database
 import portfolio_view
+import results_view
+import simulator_view
 import ticker_view
 
 from alpaca.data.historical import StockHistoricalDataClient
@@ -263,8 +265,9 @@ for symbol in TARGET_WATCHLIST:
 # ---------------------------------------------------------
 # Tabs: Workflow Navigation
 # ---------------------------------------------------------
-tab_live, tab_lookup, tab_action, tab_positions, tab_screener, tab_logs = st.tabs([
+tab_live, tab_results, tab_lookup, tab_action, tab_positions, tab_screener, tab_logs = st.tabs([
     "Overview",
+    "Results",
     "Ticker Lookup",
     f"Action Desk ({len(entry_suggestions) + len(exit_suggestions)})",
     f"Positions ({len(pos_map)})",
@@ -275,6 +278,10 @@ tab_live, tab_lookup, tab_action, tab_positions, tab_screener, tab_logs = st.tab
 # --- TAB 0: LIVE PORTFOLIO ---
 with tab_live:
     portfolio_view.render(TARGET_WATCHLIST)
+
+# --- RESULTS: session simulator (what-if, no orders) ---
+with tab_results:
+    simulator_view.render()
 
 # --- TICKER LOOKUP ---
 with tab_lookup:
@@ -388,6 +395,8 @@ with tab_positions:
                 "Return (%)": f"{data['pl_pct']:+.2f}%"
             })
         st.dataframe(pd.DataFrame(pos_rows), width="stretch", hide_index=True)
+    st.subheader("Paper account results")
+    results_view.render()
 
 # --- TAB 3: STRATEGY SCANNER ---
 with tab_screener:

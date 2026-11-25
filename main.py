@@ -259,7 +259,9 @@ def run_trading_strategy_cycle(market_clock=None):
     _log_pulse(f"Swing check: {len(TARGET_WATCHLIST)} symbols, {len(open_pos_map)} held, entries "
                + ("open" if can_open_entries else f"paused ({'market stress' if stressed else guard_reason})"))
     bars_data = get_swing_bars(TARGET_WATCHLIST, live=bool(getattr(market_clock, "is_open", False)))
-    open_position_count = sum(1 for p in open_pos_map.values() if p.get("qty", 0) > 0)
+    import uptrend
+    other_owned = uptrend.owned_symbols() | uptrend._momentum_symbols()  # managed by their own strategies
+    open_position_count = sum(1 for sym, p in open_pos_map.items() if p.get("qty", 0) > 0 and sym not in other_owned)
 
     with sqlite3.connect(DB_NAME, timeout=30) as conn:
         cur = conn.cursor()
@@ -281,6 +283,9 @@ def run_trading_strategy_cycle(market_clock=None):
                     VALUES (?, ?, ?)
                     ON CONFLICT(symbol) DO UPDATE SET price=excluded.price, last_update=excluded.last_update
                 """, (symbol, current_price, time_str))
+
+                if symbol in other_owned:
+                    continue
 
                 pos_info = open_pos_map.get(symbol, {"qty": 0.0, "avg_entry": 0.0})
                 held_qty = float(pos_info["qty"])
@@ -410,6 +415,23 @@ def build_crypto_strategy():
     return crypto.CryptoStrategy(trading_broker.client, config.DATA_API_KEY, config.DATA_SECRET_KEY, log_bot_activity)
 
 
+def build_uptrend_strategy():
+    if not config.UPTREND_ENABLED or config.BROKER != "alpaca":
+        return None
+    import uptrend
+    return uptrend.UptrendStrategy(trading_broker.client, data_client, log_bot_activity)
+
+
+def run_uptrend_tick(strategy, market_clock):
+    account_info = trading_broker.get_account()
+    can_open_entries, _, _ = evaluate_weekly_governor(account_info)
+    can_open_entries = (can_open_entries and config.ENABLE_LIVE_TRADING
+                        and engine.can_execute_order(account_info, market_clock))
+    if can_open_entries and config.UPTREND_STRESS_PAUSE and swing_stress_active():
+        can_open_entries = False
+    strategy.tick(account_info, market_clock, can_open_entries)
+
+
 def run_crypto_tick(strategy):
     account_info = trading_broker.get_account()
     governor_ok, _, _ = evaluate_weekly_governor(account_info)  # account-level weekly limits still apply
@@ -529,6 +551,37 @@ def maybe_refresh_top_odds(market_open: bool):
     job["thread"].start()
 
 
+SIM_JOB = {"last_try": None, "thread": None}
+
+
+def maybe_run_session_sim(market_open: bool):
+    """After each close, replay the day's momentum setups in 4 sessions for the Results tab (no orders)."""
+    import threading
+    import session_sim
+    if not config.SIM_ENABLED or market_open:
+        return
+    now_et = pd.Timestamp.now(tz="America/New_York")
+    ready = session_sim.latest_ready_day(now_et).isoformat()
+    job = SIM_JOB
+    if job["last_try"] == ready or (job["thread"] and job["thread"].is_alive()):
+        return
+    job["last_try"] = ready
+
+    def work():
+        try:
+            added = session_sim.run(log=lambda m: None)
+            if added:
+                d = session_sim.days()
+                last = d.iloc[-1]
+                log_bot_activity(f"Session simulator: {added} day(s) replayed; {last['day']} would have made "
+                                 f"{last['pnl']:+,.2f} USD on {int(last['trades'])} simulated trades")
+        except Exception as exc:
+            log_bot_activity(f"Session simulator failed (will retry tomorrow): {exc}")
+
+    job["thread"] = threading.Thread(target=work, name="session-sim", daemon=True)
+    job["thread"].start()
+
+
 def next_sleep(clock, momentum_strategy=None) -> float:
     """Fast ticks only while momentum entries are live and allowed; slow everywhere else."""
     if not clock.is_open:
@@ -569,6 +622,15 @@ if __name__ == "__main__":
     except Exception as exc:
         log_bot_activity(f"Momentum scanner failed to start, swing strategy continues: {exc}")
 
+    uptrend_strategy = None
+    try:
+        uptrend_strategy = build_uptrend_strategy()
+        if uptrend_strategy:
+            log_bot_activity(f"Steady Uptrend online: up to {config.UPTREND_MAX_POSITIONS} picks, "
+                             f"{config.UPTREND_BUDGET_FRACTION:.0%} of equity, held {config.UPTREND_HOLD_SESSIONS} sessions")
+    except Exception as exc:
+        log_bot_activity(f"Steady Uptrend failed to start, other strategies continue: {exc}")
+
     crypto_strategy = None
     try:
         crypto_strategy = build_crypto_strategy()
@@ -601,6 +663,11 @@ if __name__ == "__main__":
                 run_trading_strategy_cycle(clock)
             except Exception as exc:
                 log_bot_activity(f"Swing cycle error (will retry): {exc}")
+            if uptrend_strategy:
+                try:
+                    run_uptrend_tick(uptrend_strategy, clock)
+                except Exception as exc:
+                    log_bot_activity(f"Steady Uptrend error (will retry): {exc}")
 
         if momentum_strategy and clock.is_open:
             try:
@@ -619,6 +686,10 @@ if __name__ == "__main__":
             maybe_refresh_top_odds(clock.is_open)
         except Exception as exc:
             log_bot_activity(f"Top-10 refresh check failed: {exc}")
+        try:
+            maybe_run_session_sim(clock.is_open)
+        except Exception as exc:
+            log_bot_activity(f"Session simulator check failed: {exc}")
 
         if time.time() - last_log_check > 3600:
             last_log_check = time.time()
