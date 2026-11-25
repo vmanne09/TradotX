@@ -7,6 +7,7 @@ from pathlib import Path
 import streamlit as st
 
 import config
+import tips
 
 MODELS = Path(__file__).resolve().parent / "models"
 LISTS = {
@@ -109,7 +110,7 @@ def _card(key: str, m: dict | None, is_open: bool) -> None:
             return
         h1 = m["methods"][m["chosen"]]["holdout"].get("1 month", {})
         spy1 = (m.get("index") or {}).get("1 month", {})
-        label, _, vc = _verdict(m)
+        label, verdict_text, vc = _verdict(m)
         hit = h1.get("hit", 0)
         hc = UP_C if hit >= 0.5 else DOWN_C
         chips = "".join(f'<span style="padding:2px 8px;border:1px solid #2a2a28;border-radius:99px;font-size:.75rem;'
@@ -121,10 +122,11 @@ def _card(key: str, m: dict | None, is_open: bool) -> None:
             f'<div class="tx-card-note">{meta["sub"]} · ranked by {m["chosen_name"].lower()}</div></div>'
             f'<span style="display:inline-flex;align-items:center;gap:6px;font-size:.72rem;color:{TEXT_C};'
             f'border:1px solid {vc};border-radius:99px;padding:3px 9px;white-space:nowrap">'
-            f'<i style="width:7px;height:7px;border-radius:99px;background:{vc}"></i>{label}</span></div>'
+            f'<i style="width:7px;height:7px;border-radius:99px;background:{vc}"></i>{label}{tips.tip(verdict_text, "r")}</span></div>'
             f'<div style="display:flex;align-items:baseline;gap:8px;margin-top:6px">'
             f'<span style="font-size:1.7rem;font-weight:700;color:{hc};font-variant-numeric:tabular-nums">{hit * 100:.0f}%</span>'
-            f'<span style="font-size:.8rem;color:{MUTED_C}">of past picks rose within a month</span></div>'
+            f'<span style="font-size:.8rem;color:{MUTED_C};display:inline-flex;align-items:center">of past picks rose within a month'
+            f'{tips.tip(PICKS_TIP, "l" if key == next(iter(LISTS)) else "r")}</span></div>'
             f'<div style="font-size:.78rem;color:{MUTED_C}">Average stock in this list {h1.get("u_hit", 0) * 100:.0f}%'
             f'{spy_txt} · {h1.get("big_loss", 0) * 100:.0f}% of picks fell 5%+</div>'
             f'<div style="display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px">{chips}'
@@ -138,8 +140,8 @@ def _card(key: str, m: dict | None, is_open: bool) -> None:
 
 def render():
     models = {k: load(k) for k in LISTS}
-    st.markdown('<div class="tx-card-title" style="margin:4px 0 8px">Top 10 lists: most likely to go up</div>',
-                unsafe_allow_html=True)
+    st.markdown('<div class="tx-card-title" style="margin:4px 0 8px;display:flex;align-items:center">'
+                f'Top 10 lists: most likely to go up{tips.tip(LISTS_TIP, "l")}</div>', unsafe_allow_html=True)
     open_key = st.session_state.get("top_list")
     cols = st.columns(len(LISTS))
     for col, key in zip(cols, LISTS):
@@ -153,7 +155,8 @@ def render():
 def _render_list(key: str, m: dict):
     meta = LISTS[key]
     with st.container(border=True):
-        st.markdown(f'<div class="tx-card-title">{meta["title"]}: top 10</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="tx-card-title" style="display:flex;align-items:center">{meta["title"]}: top 10'
+                    f'{tips.tip(TABLE_TIP, "l")}</div>', unsafe_allow_html=True)
         pos = config.BASE_CAPITAL * 0.25
         chosen = m["methods"][m["chosen"]]
         h1 = chosen["holdout"].get("1 month", {})
@@ -184,6 +187,9 @@ def _render_list(key: str, m: dict):
                'Owning many stocks at once beats picking any 10 for the odds of not losing.</span></div>'
                if spy1 else ""),
             unsafe_allow_html=True)
+        st.markdown(f'<div style="display:flex;align-items:center;font-size:.8rem;color:{TEXT_C};font-weight:600;'
+                    f'margin-bottom:2px">How past top-10 picks did{tips.tip(BANNER_TIP.format(pos=pos), "l")}</div>',
+                    unsafe_allow_html=True)
         st.markdown(_banner(m, pos), unsafe_allow_html=True)
         st.write("")
 
@@ -214,3 +220,22 @@ def _render_list(key: str, m: dict):
                    f"its own 5-year history, and its typical move on a ${pos:,.0f} position. The table above is the "
                    "honest test of the ranking itself. Historical frequencies, not predictions or advice; past "
                    "results come from stocks still listed today, which flatters them.")
+
+
+# ------------------------------------------------------------------ explanations behind the i icons
+LISTS_TIP = ("Two rankings rebuilt every evening after the close. Each was chosen and then tested on years of "
+             "past data it never saw. The badge on each card says whether its edge held up; **View list** shows "
+             "the ten names and the full test.")
+PICKS_TIP = ("**Backtest hit rate:** of the stocks this ranking put in its top 10 in the past (on data it hadn't "
+             "seen), this share were higher one month later.\nCompare it with the **average stock in this list** "
+             "underneath: the gap between the two is the ranking's real edge. The S&P 500 fund figure is the "
+             "easy alternative. **Fell 5%+** is how often a pick lost 5% or more.")
+TABLE_TIP = ("**1-mo:** the stock's return over the past month.\n**Next 1 week / 2 weeks / 1 month:** like the "
+             "odds cards above: how often this stock rose (green) or fell (red) over that period on past days like "
+             "today, and its typical $ move on a sample position. **≈ 50/50** when the odds and the typical move "
+             "disagree.\nTap a ticker under the table to open it in the lookup.")
+BANNER_TIP = ("**Holding:** how long each past pick was held.\n**Past top-10 picks:** share that rose. "
+              "**Average stock:** the same for every stock in this list, the bar to beat. **Edge:** the difference "
+              "in points; positive means the ranking helped.\n**Avg on ${pos:,.0f}:** average gain or loss on that "
+              "position, with the list average and the S&P 500 fund as benchmarks. **Bad outcomes:** share that fell "
+              "5% or more.")

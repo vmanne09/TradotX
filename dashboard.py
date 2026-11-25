@@ -12,6 +12,7 @@ import portfolio_view
 import results_view
 import simulator_view
 import ticker_view
+import tips
 
 from alpaca.data.historical import StockHistoricalDataClient
 from alpaca.data.requests import StockBarsRequest
@@ -80,6 +81,7 @@ st.markdown("""
     .bear-badge { color: #f0a3a3; }
 </style>
 """, unsafe_allow_html=True)
+st.markdown(f"<style>{tips.CSS}</style>", unsafe_allow_html=True)
 
 # ---------------------------------------------------------
 # Watchlist & Clients
