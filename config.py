@@ -166,7 +166,7 @@ MOMENTUM_ALLOW_ETFS = os.getenv("TRADOTX_MOMENTUM_ALLOW_ETFS", "false").strip().
 # Entry confirmation
 MOMENTUM_REQUIRE_ABOVE_VWAP = os.getenv("TRADOTX_MOMENTUM_REQUIRE_ABOVE_VWAP", "true").strip().lower() == "true"
 MOMENTUM_MAX_PULLBACK_FROM_HIGH_PCT = float(os.getenv("TRADOTX_MOMENTUM_MAX_PULLBACK_FROM_HIGH_PCT", "0.01"))
-MOMENTUM_STREAM_SYMBOLS = int(os.getenv("TRADOTX_MOMENTUM_STREAM_SYMBOLS", "25"))
+MOMENTUM_STREAM_SYMBOLS = int(os.getenv("TRADOTX_MOMENTUM_STREAM_SYMBOLS", "15"))  # x2 (quotes + trades) must stay within the free plan's 30
 MOMENTUM_MAX_QUOTE_AGE_SEC = float(os.getenv("TRADOTX_MOMENTUM_MAX_QUOTE_AGE_SEC", "3"))
 # Orders and risk
 MOMENTUM_LIMIT_BUFFER_PCT = float(os.getenv("TRADOTX_MOMENTUM_LIMIT_BUFFER_PCT", "0.002"))
@@ -201,6 +201,23 @@ UPTREND_MIN_ORDER_USD = float(os.getenv("TRADOTX_UPTREND_MIN_ORDER_USD", "20"))
 SIM_ENABLED = os.getenv("TRADOTX_SIM_ENABLED", "true").strip().lower() == "true"
 SIM_EQUITY = float(os.getenv("TRADOTX_SIM_EQUITY", "1000"))  # simulated account per session
 SIM_LOOKBACK_DAYS = int(os.getenv("TRADOTX_SIM_LOOKBACK_DAYS", "20"))  # history kept filled in
+
+# --- Probe trades: small paper trades let through while Swing/Momentum are blocked (see probes.py) ---
+PROBES_ENABLED = os.getenv("TRADOTX_PROBES_ENABLED", "true").strip().lower() == "true"
+PROBE_DAILY_GOAL_PCT = float(os.getenv("TRADOTX_PROBE_DAILY_GOAL_PCT", "0.01"))   # stop for the day at +1%
+PROBE_DAILY_LOSS_PCT = float(os.getenv("TRADOTX_PROBE_DAILY_LOSS_PCT", "0.005"))  # or at -0.5%
+PROBE_MAX_PER_DAY = int(os.getenv("TRADOTX_PROBE_MAX_PER_DAY", "1"))              # per strategy
+PROBE_MAX_OPEN_SWING = int(os.getenv("TRADOTX_PROBE_MAX_OPEN_SWING", "3"))
+PROBE_TRADE_FRACTION = float(os.getenv("TRADOTX_PROBE_TRADE_FRACTION", "0.25"))   # of equity per probe
+
+# --- Reversal agent: paper test of research idea Q1 (see reversal.py) ---
+REVERSAL_ENABLED = os.getenv("TRADOTX_REVERSAL_ENABLED", "true").strip().lower() == "true"
+REVERSAL_BUDGET_FRACTION = float(os.getenv("TRADOTX_REVERSAL_BUDGET_FRACTION", "0.25"))  # whole basket
+REVERSAL_TOP_N = int(os.getenv("TRADOTX_REVERSAL_TOP_N", "10"))
+REVERSAL_HOLD_SESSIONS = int(os.getenv("TRADOTX_REVERSAL_HOLD_SESSIONS", "5"))
+REVERSAL_TRADE_AFTER = os.getenv("TRADOTX_REVERSAL_TRADE_AFTER", "15:45")  # ET; buys/sells until 15:58
+REVERSAL_MIN_ORDER_USD = float(os.getenv("TRADOTX_REVERSAL_MIN_ORDER_USD", "2"))
+REVERSAL_REQUIRE_EDGE = os.getenv("TRADOTX_REVERSAL_REQUIRE_EDGE", "true").strip().lower() == "true"
 
 # 24/7 crypto breakout strategy (Alpaca crypto, USD pairs). Separate budget and daily brake.
 CRYPTO_ENABLED = os.getenv("TRADOTX_CRYPTO_ENABLED", "true").strip().lower() == "true"

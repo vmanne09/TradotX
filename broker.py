@@ -16,7 +16,7 @@ class BaseBroker:
     def get_all_positions(self):
         raise NotImplementedError()
 
-    def submit_entry_order(self, symbol, current_price, atr, account_info, market_clock):
+    def submit_entry_order(self, symbol, current_price, atr, account_info, market_clock, max_notional=None):
         raise NotImplementedError()
 
     def submit_exit_order(self, symbol, qty, position_side=None):
@@ -39,8 +39,9 @@ class AlpacaBroker(BaseBroker):
     def get_all_positions(self):
         return self.client.get_all_positions()
 
-    def submit_entry_order(self, symbol, current_price, atr, account_info, market_clock):
-        order_request = engine.verify_commercial_compliance(symbol, current_price, atr, account_info, market_clock)
+    def submit_entry_order(self, symbol, current_price, atr, account_info, market_clock, max_notional=None):
+        order_request = engine.verify_commercial_compliance(symbol, current_price, atr, account_info, market_clock,
+                                                            max_notional)
         if order_request is None:
             return None
         submitted_order = self.client.submit_order(order_request)
@@ -195,8 +196,8 @@ class RobinhoodBroker(BaseBroker):
             )
         return positions
 
-    def submit_entry_order(self, symbol, current_price, atr, account_info, market_clock):
-        plan = engine.calculate_order_plan(symbol, current_price, atr, account_info, market_clock)
+    def submit_entry_order(self, symbol, current_price, atr, account_info, market_clock, max_notional=None):
+        plan = engine.calculate_order_plan(symbol, current_price, atr, account_info, market_clock, max_notional)
         if plan is None:
             return None
 

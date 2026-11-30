@@ -531,6 +531,11 @@ def render(watchlist):
             momentum_syms = set(_momentum_rows("status IN ('pending','open')").get("symbol", pd.Series()).tolist())
             import uptrend
             uptrend_syms = uptrend.owned_symbols()
+            import probes
+            recent = (pd.Timestamp.now(tz=ET) - pd.Timedelta(days=30)).date().isoformat()
+            probe_syms = {r["symbol"] for r in probes.rows("entry_date >= ?", (recent,))}  # probes held now
+            import reversal
+            reversal_syms = reversal.owned_symbols()
             _card_title("Open positions · live P&L", "Blue = gain, red = loss; values are signed")
             if not positions:
                 st.markdown("<div class='tx-empty'>No open positions yet. Bars appear here as soon as the bot buys."
@@ -539,6 +544,9 @@ def render(watchlist):
                 pos_df = pd.DataFrame([{
                     "Symbol": p["symbol"],
                     "Strategy": ("Crypto" if p.get("asset_class") == "crypto"
+                                 else ("Probe · " + ("Momentum" if p["symbol"] in momentum_syms else "Swing"))
+                                 if p["symbol"] in probe_syms
+                                 else "Reversal (Q1)" if p["symbol"] in reversal_syms
                                  else "Momentum" if p["symbol"] in momentum_syms
                                  else "Steady Uptrend" if p["symbol"] in uptrend_syms else "Swing"),
                     "Shares": float(p["qty"]), "Avg Entry": float(p["avg_entry_price"]),

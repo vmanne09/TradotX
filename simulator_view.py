@@ -8,6 +8,9 @@ import streamlit as st
 
 import config
 import portfolio_view as pv
+import probe_view
+import research_view
+import reversal_view
 import results_view
 import session_sim
 
@@ -96,6 +99,13 @@ def _summary_html(card: pd.DataFrame) -> str:
 
 def render():
     st.markdown(results_view.CSS, unsafe_allow_html=True)
+    probe_view.render()  # live paper probes first: today's progress is the actionable part
+    reversal_view.render()
+    _render_sim()
+    research_view.render()
+
+
+def _render_sim():
     day_rows, all_trades = session_sim.days(), session_sim.trades()
     per_trade = config.SIM_EQUITY * config.MOMENTUM_BUDGET_FRACTION
     note = (f"What-if only: no orders, no paper money. After each close the bot replays the day's real 1-minute "

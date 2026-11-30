@@ -260,7 +260,8 @@ def run_trading_strategy_cycle(market_clock=None):
                + ("open" if can_open_entries else f"paused ({'market stress' if stressed else guard_reason})"))
     bars_data = get_swing_bars(TARGET_WATCHLIST, live=bool(getattr(market_clock, "is_open", False)))
     import uptrend
-    other_owned = uptrend.owned_symbols() | uptrend._momentum_symbols()  # managed by their own strategies
+    import reversal
+    other_owned = uptrend.owned_symbols() | uptrend._momentum_symbols() | reversal.owned_symbols()  # own strategies
     open_position_count = sum(1 for sym, p in open_pos_map.items() if p.get("qty", 0) > 0 and sym not in other_owned)
 
     with sqlite3.connect(DB_NAME, timeout=30) as conn:
@@ -345,7 +346,9 @@ def run_trading_strategy_cycle(market_clock=None):
                         continue
 
                 # --- 2. Entry Evaluation ---
-                if not can_open_entries:
+                # Blocked only by the stress pause: a setup may still go through as a small probe trade.
+                probe_mode = not can_open_entries and stressed
+                if not can_open_entries and not probe_mode:
                     continue
 
                 if symbol_regime == "bear" and not config.ALLOW_BEAR_ENTRIES:
@@ -364,9 +367,23 @@ def run_trading_strategy_cycle(market_clock=None):
                     log_bot_activity(f"🧪 [Paper-Safe] Setup detected for {symbol} at ${current_price:,.2f}. Live entry disabled.")
                     continue
 
-                order = trading_broker.submit_entry_order(symbol, current_price, atr, account_info, market_clock)
+                max_notional = None
+                if probe_mode:
+                    import probes
+                    pstat = probes.status(trading_broker.client, float(account_info.equity), open_pos_map.keys())
+                    ok, why = pstat["allow"]["swing"]
+                    if not ok:
+                        continue
+                    max_notional = probes.budget(float(account_info.equity))
+
+                order = trading_broker.submit_entry_order(symbol, current_price, atr, account_info, market_clock,
+                                                          max_notional=max_notional)
                 if not order:
                     continue
+                if probe_mode:
+                    probes.record("swing", symbol, order.id, current_price, float(order.qty or 0), "market stress")
+                    log_bot_activity(f"🔬 PROBE (swing, blocked by market stress): {symbol} {float(order.qty or 0):g} shs "
+                                     f"@ ${current_price:,.2f}")
 
                 open_position_count += 1
                 qty_submitted = float(order.qty or 0)
@@ -420,6 +437,21 @@ def build_uptrend_strategy():
         return None
     import uptrend
     return uptrend.UptrendStrategy(trading_broker.client, data_client, log_bot_activity)
+
+
+def build_reversal_strategy():
+    if not config.REVERSAL_ENABLED or config.BROKER != "alpaca":
+        return None
+    import reversal
+    return reversal.ReversalStrategy(trading_broker.client, data_client, log_bot_activity)
+
+
+def run_reversal_tick(strategy, market_clock):
+    account_info = trading_broker.get_account()
+    can_open_entries, _, _ = evaluate_weekly_governor(account_info)
+    can_open_entries = (can_open_entries and config.ENABLE_LIVE_TRADING
+                        and engine.can_execute_order(account_info, market_clock))
+    strategy.tick(account_info, market_clock, can_open_entries)
 
 
 def run_uptrend_tick(strategy, market_clock):
@@ -551,6 +583,37 @@ def maybe_refresh_top_odds(market_open: bool):
     job["thread"].start()
 
 
+RESEARCH_JOB = {"last_try": None, "thread": None}
+
+
+def maybe_run_research_queue(market_open: bool):
+    """Re-score every research idea once per weekday evening (after the Top-10 refresh, sharing its data)."""
+    import threading
+    now_et = pd.Timestamp.now(tz="America/New_York")
+    if market_open or now_et.weekday() >= 5 or now_et.hour < 18:
+        return
+    today = now_et.date().isoformat()
+    job = RESEARCH_JOB
+    if job["last_try"] == today or (job["thread"] and job["thread"].is_alive()):
+        return
+    if TOP_ODDS_JOB["thread"] and TOP_ODDS_JOB["thread"].is_alive():
+        return  # let the Top-10 refresh finish first; it downloads the same bars
+    job["last_try"] = today
+
+    def work():
+        try:
+            from research import queue
+            res = queue.run(log=lambda m: None)
+            good = [i["id"] for i in res["ideas"] if i.get("verdict") == "Beats SPY"]
+            log_bot_activity(f"Research queue: {sum(1 for i in res['ideas'] if i.get('status') == 'done')} ideas "
+                             f"re-scored vs SPY; beating SPY on held-out data: {', '.join(good) or 'none'}")
+        except Exception as exc:
+            log_bot_activity(f"Research queue failed (will retry tomorrow): {exc}")
+
+    job["thread"] = threading.Thread(target=work, name="research-queue", daemon=True)
+    job["thread"].start()
+
+
 SIM_JOB = {"last_try": None, "thread": None}
 
 
@@ -631,6 +694,16 @@ if __name__ == "__main__":
     except Exception as exc:
         log_bot_activity(f"Steady Uptrend failed to start, other strategies continue: {exc}")
 
+    reversal_strategy = None
+    try:
+        reversal_strategy = build_reversal_strategy()
+        if reversal_strategy:
+            log_bot_activity(f"Reversal (Q1 paper test) online: {config.REVERSAL_TOP_N}-stock basket, "
+                             f"{config.REVERSAL_BUDGET_FRACTION:.0%} of equity, bought after {config.REVERSAL_TRADE_AFTER} ET, "
+                             f"sold after {config.REVERSAL_HOLD_SESSIONS} sessions")
+    except Exception as exc:
+        log_bot_activity(f"Reversal failed to start, other strategies continue: {exc}")
+
     crypto_strategy = None
     try:
         crypto_strategy = build_crypto_strategy()
@@ -668,6 +741,11 @@ if __name__ == "__main__":
                     run_uptrend_tick(uptrend_strategy, clock)
                 except Exception as exc:
                     log_bot_activity(f"Steady Uptrend error (will retry): {exc}")
+            if reversal_strategy:
+                try:
+                    run_reversal_tick(reversal_strategy, clock)
+                except Exception as exc:
+                    log_bot_activity(f"Reversal error (will retry): {exc}")
 
         if momentum_strategy and clock.is_open:
             try:
@@ -690,6 +768,10 @@ if __name__ == "__main__":
             maybe_run_session_sim(clock.is_open)
         except Exception as exc:
             log_bot_activity(f"Session simulator check failed: {exc}")
+        try:
+            maybe_run_research_queue(clock.is_open)
+        except Exception as exc:
+            log_bot_activity(f"Research queue check failed: {exc}")
 
         if time.time() - last_log_check > 3600:
             last_log_check = time.time()

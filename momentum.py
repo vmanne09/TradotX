@@ -52,12 +52,13 @@ def is_entry_setup(price: float, vwap: float, day_high: float, prev_close: float
     return True
 
 
-def plan_order(ask: float, equity: float, buying_power: float):
+def plan_order(ask: float, equity: float, buying_power: float, budget_fraction: float | None = None):
     """Size and price a marketable-limit bracket. Returns None if it can't be sized."""
     if ask <= 0:
         return None
     limit_price = round_price(ask * (1.0 + config.MOMENTUM_LIMIT_BUFFER_PCT))
-    budget = min(equity * config.MOMENTUM_BUDGET_FRACTION, buying_power * 0.95)
+    fraction = config.MOMENTUM_BUDGET_FRACTION if budget_fraction is None else budget_fraction
+    budget = min(equity * fraction, buying_power * 0.95)
     qty = int(budget // limit_price)
     if qty < 1:
         return None
@@ -144,6 +145,8 @@ class MomentumStrategy:
         self.ev_filter = EVFilter()
         self._ev_skipped = set()
         self._paused_logged = None
+        self._probe_ok = False      # a probe trade is available today (EV-blocked setups may go through)
+        self._probe_logged = None
         ensure_tables()
 
     # ---------- state ----------
@@ -159,7 +162,19 @@ class MomentumStrategy:
                          (*fields.values(), symbol, trade_date))
 
     def can_trade(self) -> bool:
-        return config.MOMENTUM_ENABLED and self.ev_filter.any_allowed()
+        return config.MOMENTUM_ENABLED and (self.ev_filter.any_allowed() or self._probe_ok)
+
+    def _refresh_probe(self, account, now_et):
+        """Whether today's momentum probe is still available (only checked inside the entry window)."""
+        self._probe_ok = False
+        if not config.PROBES_ENABLED or not in_window(now_et, "09:30", config.MOMENTUM_ENTRY_END):
+            return
+        try:
+            import probes
+            ok, _ = probes.status(self.client, float(account.equity))["allow"]["momentum"]
+            self._probe_ok = ok
+        except Exception as exc:
+            self.log(f"Probe check failed (no momentum probe this tick): {exc}")
 
     # ---------- main tick ----------
     def tick(self, account, clock, can_open_entries: bool):
@@ -175,8 +190,13 @@ class MomentumStrategy:
             return
 
         # The full-market sweep costs ~7 API calls a scan plus a live stream. Skip it entirely while the
-        # EV model blocks every setup (it reloads automatically when the model file changes).
-        if not self.ev_filter.any_allowed():
+        # EV model blocks every setup (it reloads automatically when the model file changes), unless
+        # today's probe trade is still available.
+        self._refresh_probe(account, now_et)
+        if not self.ev_filter.any_allowed() and self._probe_ok and self._probe_logged != today:
+            self._probe_logged = today
+            self.log("Momentum: EV model blocks every setup; scanning for today's single probe trade.")
+        if not self.ev_filter.any_allowed() and not self._probe_ok:
             if self._paused_logged != today:
                 self._paused_logged = today
                 self.log("Momentum scanning paused: no setup in the EV model has a positive edge "
@@ -195,7 +215,8 @@ class MomentumStrategy:
     def _scan(self, equity: float):
         self._last_scan = time.time()
         import uptrend
-        skip = self.watchlist | uptrend.owned_symbols()  # other strategies' names
+        import reversal
+        skip = self.watchlist | uptrend.owned_symbols() | reversal.owned_symbols()  # other strategies' names
         found = [c for c in self.scanner.scan(equity) if c.symbol not in skip]
         self.shortlist = found[: config.MOMENTUM_STREAM_SYMBOLS]
         self.stream.set_symbols([c.symbol for c in self.shortlist])
@@ -232,6 +253,18 @@ class MomentumStrategy:
             gap = price / c.prev_close - 1
             minutes = (now_et.hour * 60 + now_et.minute) - 570
             allowed, ev, n = self.ev_filter.check(gap, minutes)
+            if not allowed and self._probe_ok:
+                import probes
+                plan = plan_order(live["ask"], equity, buying_power,
+                                  budget_fraction=probes.budget(equity) / equity if equity else 0)
+                if plan and self._submit_entry(c.symbol, today, price, live, plan):
+                    probes.record("momentum", c.symbol, self._last_order_id, plan["limit_price"], plan["qty"],
+                                  "EV filter", expected_ret=ev, today=today)
+                    self._probe_ok = False
+                    self.log(f"🔬 PROBE (momentum, blocked by EV filter {ev * 100:+.2f}%, n={n}): {c.symbol} "
+                             f"{plan['qty']} shs limit ${plan['limit_price']:,.2f}")
+                    return
+                continue
             if not allowed:
                 if (today, c.symbol) not in self._ev_skipped:
                     self._ev_skipped.add((today, c.symbol))
@@ -262,6 +295,7 @@ class MomentumStrategy:
             self.log(f"Momentum entry rejected for {symbol}: {exc}")
             return False
         ack_ms = (time.perf_counter() - t0) * 1000
+        self._last_order_id = str(order.id)
 
         with sqlite3.connect(database.DB_NAME, timeout=30) as conn:
             conn.execute(

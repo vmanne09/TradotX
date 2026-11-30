@@ -38,3 +38,11 @@ def tip(text: str, align: str = "c") -> str:
     body = body.replace("\n", "<br>")
     cls = "tx-tip" + ("" if align == "c" else f" {align}")
     return f'<span class="{cls}" tabindex="0" aria-label="More info">i<span class="tx-tip-body" role="tooltip">{body}</span></span>'
+
+
+def as_text(df, formats: dict):
+    """Format columns as text so missing values show as an em dash (st.dataframe prints NaN as "None")."""
+    out = df.copy()
+    for col, fmt in formats.items():
+        out[col] = [("—" if v is None or v != v else fmt.format(v)) for v in out[col]]
+    return out

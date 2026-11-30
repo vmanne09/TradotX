@@ -47,7 +47,9 @@ def can_execute_exit_order(account_info, market_clock=None) -> bool:
     return True
 
 
-def calculate_order_plan(symbol: str, current_price: float, atr: float, account_info, market_clock=None):
+def calculate_order_plan(symbol: str, current_price: float, atr: float, account_info, market_clock=None,
+                        max_notional: float | None = None):
+    """max_notional caps the order's dollar size (probe trades); None keeps the normal sizing."""
     symbol_upper = symbol.upper()
 
     if not can_execute_order(account_info, market_clock):
@@ -82,6 +84,11 @@ def calculate_order_plan(symbol: str, current_price: float, atr: float, account_
     shares_by_target = max(1, math.floor(target_weekly_pnl / expected_profit_per_share))
     shares_by_budget = max(1, math.floor(investment_budget / current_price))
     shares = max(1, min(shares_by_target, shares_by_budget))
+    if max_notional is not None:
+        cap = math.floor(max_notional / current_price) if current_price > 0 else 0
+        if cap < 1:
+            return None  # one share costs more than the cap
+        shares = min(shares, cap)
 
     return {
         "symbol": symbol_upper,
@@ -92,8 +99,9 @@ def calculate_order_plan(symbol: str, current_price: float, atr: float, account_
     }
 
 
-def verify_commercial_compliance(symbol: str, current_price: float, atr: float, account_info, market_clock=None) -> MarketOrderRequest:
-    plan = calculate_order_plan(symbol, current_price, atr, account_info, market_clock)
+def verify_commercial_compliance(symbol: str, current_price: float, atr: float, account_info, market_clock=None,
+                                 max_notional: float | None = None) -> MarketOrderRequest:
+    plan = calculate_order_plan(symbol, current_price, atr, account_info, market_clock, max_notional)
     if plan is None:
         return None
 

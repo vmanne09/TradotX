@@ -7,7 +7,7 @@ first-out per symbol into round trips, then tagged with the strategy that opened
 import pandas as pd
 
 ET = "America/New_York"
-STRATEGIES = ["Steady Uptrend", "Swing", "Momentum", "Crypto"]
+STRATEGIES = ["Steady Uptrend", "Reversal (Q1)", "Swing", "Momentum", "Probe · Swing", "Probe · Momentum", "Crypto"]
 
 
 def orders_frame(orders: list[dict]) -> pd.DataFrame:
@@ -49,9 +49,13 @@ def round_trips(orders: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(trips, columns=cols)
 
 
-def label(trips: pd.DataFrame, uptrend_rows: list[dict], momentum_rows: list[dict]) -> pd.DataFrame:
-    """Strategy that opened each trip: crypto by asset, Uptrend/Momentum by (symbol, entry day), else Swing."""
+def label(trips: pd.DataFrame, uptrend_rows: list[dict], momentum_rows: list[dict],
+          probe_rows: list[dict] | None = None, reversal_rows: list[dict] | None = None) -> pd.DataFrame:
+    """Strategy that opened each trip: crypto by asset; probes, Uptrend, Momentum by (symbol, entry day);
+    else Swing."""
+    probe = {(r["symbol"], r.get("entry_date")): r.get("strategy") for r in probe_rows or []}
     up = {(r["symbol"], r.get("entry_date")) for r in uptrend_rows}
+    rev = {(r["symbol"], r.get("entry_date")) for r in reversal_rows or []}
     mom = {(r["symbol"], r.get("trade_date")) for r in momentum_rows}
     t = trips.copy()
 
@@ -59,8 +63,12 @@ def label(trips: pd.DataFrame, uptrend_rows: list[dict], momentum_rows: list[dic
         day = r.entry_time.date().isoformat()
         if r.crypto:
             return "Crypto"
+        if (r.symbol, day) in probe:
+            return "Probe · Momentum" if probe[(r.symbol, day)] == "momentum" else "Probe · Swing"
         if (r.symbol, day) in up:
             return "Steady Uptrend"
+        if (r.symbol, day) in rev:
+            return "Reversal (Q1)"
         if (r.symbol, day) in mom:
             return "Momentum"
         return "Swing"

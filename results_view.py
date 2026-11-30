@@ -217,7 +217,10 @@ def render():
     month_back = pd.Timestamp.now(tz=ET) - pd.Timedelta(days=40)
     first = min(orders["time"].min(), month_back) if len(orders) else month_back  # covers the chart window
     spy = _spy_daily((first - pd.Timedelta(days=7)).strftime("%Y-%m-%d"))
-    trips = results.label(results.round_trips(orders), uptrend.rows(), _momentum_rows())
+    import probes
+    import reversal
+    trips = results.label(results.round_trips(orders), uptrend.rows(), _momentum_rows(), probes.rows(),
+                          reversal.rows())
     trips = results.add_spy(trips, pd.Series(spy.values, index=spy.index.date))
 
     _account_vs_spy(orders, spy)

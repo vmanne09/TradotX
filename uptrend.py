@@ -272,6 +272,8 @@ class UptrendStrategy:
         cooldown = (today - timedelta(days=STOP_COOLDOWN_DAYS)).isoformat()
         stopped = {r["symbol"] for r in rows("exit_reason='STOP' AND closed_at>=?", (cooldown,))}
         exclude = set(positions) | {r["symbol"] for r in active} | _momentum_symbols() | stopped | self._skip_today
+        import reversal
+        exclude |= reversal.owned_symbols()
         exclude |= set(config.TARGET_WATCHLIST) & set(positions)
         picks = candidates(model, exclude)
         if not picks:
