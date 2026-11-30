@@ -390,13 +390,17 @@ with tab_positions:
             pos_rows.append({
                 "Symbol": sym,
                 "Side": data["side"].upper(),
-                "Shares": f"{data['qty']:g}",
-                "Avg Entry": f"${data['avg_entry']:,.2f}",
-                "Current": f"${data['current_price']:,.2f}",
-                "Unrealized P&L": f"${data['unrealized_pl']:+,.2f}",
-                "Return (%)": f"{data['pl_pct']:+.2f}%"
+                "Shares": float(data['qty']),
+                "Avg Entry": float(data['avg_entry']),
+                "Current": float(data['current_price']),
+                "Unrealized P&L": float(data['unrealized_pl']),
+                "Return (%)": float(data['pl_pct'])
             })
-        st.dataframe(pd.DataFrame(pos_rows), width="stretch", hide_index=True)
+        st.dataframe(tips.sortable(pd.DataFrame(pos_rows), {
+            "Shares": "{:g}", "Avg Entry": "${:,.2f}", "Current": "${:,.2f}", "Unrealized P&L": "{:+,.2f}",
+            "Return (%)": "{:+.2f}%"}, colors={"Unrealized P&L": tips.sign_color("#0ca30c", "#e66767"),
+                                              "Return (%)": tips.sign_color("#0ca30c", "#e66767")}),
+            width="stretch", hide_index=True)
     st.subheader("Paper account results")
     results_view.render()
 
@@ -405,12 +409,13 @@ with tab_screener:
     st.subheader("Target Watchlist Technical Grid")
     if neutral_tape:
         df_tape = pd.DataFrame(neutral_tape)
-        df_tape["Price"] = df_tape["price"].map(lambda x: f"${x:,.2f}")
-        df_tape["RSI (14)"] = df_tape["rsi"].round(1)
-        df_tape["RVOL"] = df_tape["rvol"].round(2)
+        df_tape["Price"] = df_tape["price"].astype(float)
+        df_tape["RSI (14)"] = df_tape["rsi"].astype(float)
+        df_tape["RVOL"] = df_tape["rvol"].astype(float)
         df_tape["Regime"] = df_tape["regime"].str.upper()
         df_tape = df_tape[["symbol", "Price", "RSI (14)", "RVOL", "Regime"]].rename(columns={"symbol": "Ticker"})
-        st.dataframe(df_tape, width="stretch", hide_index=True)
+        st.dataframe(tips.sortable(df_tape, {"Price": "${:,.2f}", "RSI (14)": "{:.1f}", "RVOL": "{:.2f}"}),
+                     width="stretch", hide_index=True)
 
 # --- TAB 4: BOT TELEMETRY LOGS ---
 with tab_logs:

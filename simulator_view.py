@@ -13,6 +13,7 @@ import research_view
 import reversal_view
 import results_view
 import session_sim
+import tips
 
 ET = pv.ET
 
@@ -77,24 +78,19 @@ def _tiles_html(tiles) -> str:
     return TILE_CSS + f"<div class='sim-tiles'>{''.join(out)}</div>"
 
 
-def _summary_html(card: pd.DataFrame) -> str:
-    def money_cell(v):
-        color = pv.GAIN if v > 0 else pv.LOSS if v < 0 else pv.MUTED
-        return f"<td><span class='tx-dot' style='background:{color}'></span>{_money(v)}</td>"
-
-    head = ("<tr><th>Session (ET)</th><th>Trades</th><th>Win rate</th><th>Total</th><th>Avg per day</th>"
-            "<th>Green days</th><th>Best / worst day</th></tr>")
+def _render_summary(card: pd.DataFrame):
     windows = {n: f"{a}–{b}" for _, n, a, b in session_sim.SESSIONS}
-    body = ""
-    for _, r in card.iterrows():
-        strong = " class='tx-total'" if r["Session"] == "4 sessions" else ""
-        when = f" <span class='tx-muted'>{windows[r['Session']]}</span>" if r["Session"] in windows else ""
-        win = "—" if r["Win rate"] != r["Win rate"] else f"{r['Win rate'] * 100:.0f}%"
-        body += (f"<tr{strong}><td>{r['Session']}{when}</td><td>{r['Trades']}</td><td>{win}</td>"
-                 f"{money_cell(r['Total $'])}<td>{_money(r['Avg $ per day'])}</td>"
-                 f"<td>{r['Green days']} of {r['Days']}</td>"
-                 f"<td>{_money(r['Best day'])} / {_money(r['Worst day'])}</td></tr>")
-    return f"<div class='tx-scroll'><table class='tx-table'>{head}{body}</table></div>"
+    view = card.assign(**{"Window (ET)": card["Session"].map(windows).fillna("all day"),
+                          "Win rate": card["Win rate"] * 100})
+    view = view[["Session", "Window (ET)", "Trades", "Win rate", "Total $", "Avg $ per day", "Green days", "Days",
+                 "Best day", "Worst day"]].rename(columns={"Win rate": "Win rate %"})
+    sign = tips.sign_color(pv.GAIN, pv.LOSS)
+    st.dataframe(tips.sortable(view, {
+        "Trades": "{:.0f}", "Win rate %": "{:.0f}", "Total $": "{:+,.2f}", "Avg $ per day": "{:+,.2f}",
+        "Green days": "{:.0f}", "Days": "{:.0f}", "Best day": "{:+,.2f}", "Worst day": "{:+,.2f}"},
+        colors={"Total $": sign, "Avg $ per day": sign},
+        bold_rows=lambda r: r["Session"] == "4 sessions"),
+        hide_index=True, width="stretch", key="sim_summary_table")
 
 
 def render():
@@ -159,7 +155,7 @@ def _render_sim():
                        f"{first} to {last} · each bar is what all four sessions together would have made that day; "
                        f"hover for the per-session split")
         st.altair_chart(_daily_chart(day_rows, all_trades), width="stretch")
-        st.markdown(_summary_html(session_sim.summary(all_trades, day_rows)), unsafe_allow_html=True)
+        _render_summary(session_sim.summary(all_trades, day_rows))
         st.caption("Replays use today's listed stocks, so names delisted since are missing; treat results as "
                    "slightly optimistic. The live EV filter is not applied here.")
         _run_now("Fill in missing days")

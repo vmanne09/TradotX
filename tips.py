@@ -40,9 +40,42 @@ def tip(text: str, align: str = "c") -> str:
     return f'<span class="{cls}" tabindex="0" aria-label="More info">i<span class="tx-tip-body" role="tooltip">{body}</span></span>'
 
 
-def as_text(df, formats: dict):
-    """Format columns as text so missing values show as an em dash (st.dataframe prints NaN as "None")."""
+def sortable(df, formats: dict | None = None, colors: dict | None = None, bold_rows=None, na: str = "—"):
+    """A Styler for st.dataframe that keeps numbers numeric, so clicking a column header sorts by value.
+
+    formats: {column: "{:+.2f}"}; numeric columns without one get a sensible default. Missing values show
+    as `na`. colors: {column: fn(value) -> css color or ""}. bold_rows: fn(row) -> bool.
+    """
+    import pandas as pd
+
+    formats = dict(formats or {})
     out = df.copy()
-    for col, fmt in formats.items():
-        out[col] = [("—" if v is None or v != v else fmt.format(v)) for v in out[col]]
-    return out
+    for c in out.columns:
+        if c in formats:
+            if not pd.api.types.is_numeric_dtype(out[c]):
+                num = pd.to_numeric(out[c], errors="coerce")
+                if num.notna().sum() == out[c].notna().sum():  # only convert columns that are really numbers
+                    out[c] = num
+        elif pd.api.types.is_bool_dtype(out[c]):
+            continue
+        elif pd.api.types.is_numeric_dtype(out[c]):
+            formats[c] = "{:,.0f}" if pd.api.types.is_integer_dtype(out[c]) else "{:,.2f}"
+        else:
+            out[c] = out[c].astype(object).where(out[c].notna(), na)
+    sty = out.style.format(formats, na_rep=na)
+    for col, fn in (colors or {}).items():
+        if col in out.columns:
+            sty = sty.map(lambda v, fn=fn: (f"color:{fn(v)}" if fn(v) else ""), subset=[col])
+    if bold_rows is not None:
+        sty = sty.apply(lambda r: ["font-weight:700" if bold_rows(r) else ""] * len(r), axis=1)
+    return sty
+
+
+def sign_color(gain: str, loss: str):
+    """colors= helper: gain colour above zero, loss colour below, none at zero or missing."""
+    return lambda v: "" if v is None or v != v or v == 0 or isinstance(v, str) else (gain if v > 0 else loss)
+
+
+def as_text(df, formats: dict):
+    """Older name for sortable(): missing values show as an em dash and numbers still sort by value."""
+    return sortable(df, formats)

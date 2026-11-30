@@ -13,6 +13,7 @@ import assessment
 import config
 import indicators
 import lookup_cache
+import movers_view
 import tips
 import top_view
 from portfolio_view import GAIN, LOSS, MUTED, PORTFOLIO, TEXT, _clock, _finish
@@ -184,6 +185,8 @@ def render(data_client):
     with side:
         _render_recent()  # after the lookup, so a new search shows up in the list right away
     st.write("")
+    movers_view.render(data_client)
+    st.write("")
     top_view.render()
 
 
@@ -215,24 +218,22 @@ def _lookup(data_client, symbol: str):
     return payload, None
 
 
-def _recent_html(rows: list[dict]) -> str:
-    sp = lookup_cache.short_price
-    th = "text-align:left;font-weight:500;color:#9a998f;padding:4px 6px;border-bottom:1px solid #2a2a28"
-    td = "padding:6px 6px;border-bottom:1px solid #2a2a28;white-space:nowrap;font-variant-numeric:tabular-nums"
-    body = ""
-    for r in rows:
-        dot = TONE.get(r["tone"], MUTED)
-        glyphs = "".join(f'<span style="color:{"#0ca30c" if ok else LOSS}">{"✓" if ok else "✗"}</span>'
-                         for _, ok in r["checks"])
-        tip = " · ".join(f'{"✓" if ok else "✗"} {name}' for name, ok in r["checks"])
-        body += (f'<tr><td style="{td};font-weight:600"><i style="display:inline-block;width:6px;height:6px;'
-                 f'border-radius:99px;background:{dot};margin-right:5px;vertical-align:middle"></i>{r["symbol"]}</td>'
-                 f'<td style="{td}">{sp(r["zone_low"])}–{sp(r["zone_high"])}</td>'
-                 f'<td style="{td}">{sp(r["target"])}</td><td style="{td}">{sp(r["stop"])}</td>'
-                 f'<td style="{td};letter-spacing:1px" title="{tip}">{glyphs}</td></tr>')
-    return (f'<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px;color:{TEXT}">'
-            f'<tr><th style="{th}">Tkr</th><th style="{th}">Buy</th><th style="{th}">Tgt</th>'
-            f'<th style="{th}">Stop</th><th style="{th}">✓</th></tr>{body}</table></div>')
+def _recent_df(rows: list[dict]) -> pd.DataFrame:
+    return pd.DataFrame([{"Tkr": r["symbol"], "Buy lo": r["zone_low"], "Buy hi": r["zone_high"], "Tgt": r["target"],
+                          "Stop": r["stop"], "✓": sum(1 for _, ok in r["checks"] if ok), "_tone": r["tone"],
+                          "_n": len(r["checks"])} for r in rows])
+
+
+def _render_recent_table(rows: list[dict]):
+    df = _recent_df(rows)
+    tone = dict(zip(df["Tkr"], df["_tone"]))
+    n = int(df["_n"].max()) if len(df) else 4
+    price = "{:,.2f}"
+    st.dataframe(tips.sortable(df.drop(columns=["_tone", "_n"]),
+                               {"Buy lo": price, "Buy hi": price, "Tgt": price, "Stop": price, "✓": f"{{:.0f}}/{n}"},
+                               colors={"Tkr": lambda v: TONE.get(tone.get(v), MUTED),
+                                       "✓": lambda v: "#0ca30c" if v >= n else ("#e0a400" if v >= n - 1 else LOSS)}),
+                 hide_index=True, width="stretch", key="recent_table")
 
 
 def _render_recent():
@@ -243,7 +244,7 @@ def _render_recent():
         if not rows:
             st.markdown('<div class="tx-empty">Tickers you assess appear here.</div>', unsafe_allow_html=True)
             return
-        st.markdown(_recent_html(rows), unsafe_allow_html=True)
+        _render_recent_table(rows)
         st.pills("Reopen", [r["symbol"] for r in rows], key="recent_pick", label_visibility="collapsed",
                  on_change=_reopen_pick)
 
@@ -381,9 +382,9 @@ ODDS_DETAIL_TIP = ("**8 in 10 outcomes:** 80% of similar past periods ended betw
                    "about 30 is weak evidence.\n"
                    "**Any day:** how often this stock rose over this period on any day. If the card's % is close to "
                    "it, today's setup adds little.")
-RECENT_TIP = ("**Tkr:** ticker. Dot = what the bot would do: grey waiting, green buy, red exit signal, amber "
-              "paused by market stress.\n**Buy:** buy-in zone. **Tgt:** sell target. **Stop:** stop-loss.\n"
-              "**✓:** each entry check in order, green passed, red failed (hover the marks for names).\n"
+RECENT_TIP = ("Click any column header to sort.\n**Tkr:** ticker, coloured by what the bot would do: grey waiting, "
+              "green buy, red exit signal, amber paused by market stress.\n**Buy lo / hi:** buy-in zone. **Tgt:** "
+              "sell target. **Stop:** stop-loss.\n**✓:** entry checks passed (green all, amber one short, red more).\n"
               "Each ticker is computed once per trading day and shown from the saved copy until the next market "
               "open. Tap a ticker below to reopen it.")
 FRESH_TIP = ("Each ticker is computed **once per trading day** and saved. Searching it again shows the saved copy "

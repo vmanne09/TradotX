@@ -16,10 +16,10 @@ METHOD_TIP = ("**How every idea is tested, identically:** the ~800 most liquid U
               "older 60% of periods is development, the newest 40% is the holdout the verdict uses.\n"
               "**Verdicts:** Beats SPY = the holdout edge's 90% range is above zero and development agreed. "
               "Promising = positive but could be luck. Even Beats SPY only earns a paper test.")
-COLS_TIP = ("**Per year:** compound yearly return of the idea on the holdout vs SPY over the same periods.\n"
-            "**Beat SPY:** share of holding periods the idea did better than SPY.\n"
-            "**Edge per period:** average return minus SPY's per holding period, with its 90% range; if the range "
-            "includes 0, the edge could be luck.\n**Dev edge:** the same figure on the older, development "
+COLS_TIP = ("Click any column header to sort.\n**Idea / SPY per year:** compound yearly return of the idea on "
+            "the holdout vs SPY over the same periods.\n**Beat SPY:** share of holding periods the idea did better "
+            "than SPY.\n**Edge:** average return minus SPY's per holding period; **Edge low / high** is its 90% "
+            "range. If the range includes 0, the edge could be luck.\n**Dev edge:** the same figure on the older, development "
             "periods; a big gap between the two means the edge isn't stable.")
 BIAS_TIP = ("**Survivorship bias:** the data only has stocks listed today. Companies that crashed and delisted are "
             "missing, which flatters ideas that buy beaten-down stocks most. Read small edges as zero.")
@@ -31,25 +31,27 @@ def _pct(x, signed=True, digits=1):
     return f"{x * 100:+.{digits}f}%" if signed else f"{x * 100:.0f}%"
 
 
-def _table_html(ideas: list[dict]) -> str:
-    th = f"text-align:left;font-weight:500;color:{pv.MUTED};padding:6px 10px;border-bottom:1px solid {pv.GRID};white-space:nowrap"
-    head = "".join(f'<th style="{th}">{t}</th>' for t in
-                   ["Idea", "Hold", "Verdict", "Per year (idea vs SPY)", "Beat SPY", "Edge per period", "Dev edge"])
-    body = ""
+def _num(x, scale=100.0):
+    return None if x is None or x != x else x * scale
+
+
+def _render_table(ideas: list[dict]):
+    rows, tone_of = [], {}
     for i in ideas:
         h, d = i.get("holdout") or {}, i.get("dev") or {}
-        c = TONE.get(i.get("tone"), pv.MUTED)
         lo, hi = (h.get("edge_ci") or [None, None])
-        body += (f'<tr><td><b style="font-weight:600">{i["id"]}</b> {i["name"]}'
-                 f'<div class="tx-muted">{i["family"]}</div></td>'
-                 f'<td>{i["hold"]}d</td>'
-                 f'<td><span class="tx-dot" style="background:{c}"></span>{i.get("verdict", i.get("status"))}</td>'
-                 f'<td>{_pct(h.get("ann_ret"))} <span class="tx-muted">vs {_pct(h.get("ann_spy"))}</span></td>'
-                 f'<td>{_pct(h.get("beat_rate"), False)}</td>'
-                 f'<td>{_pct(h.get("edge"), digits=2)} <span class="tx-muted">({_pct(lo, digits=2)} to '
-                 f'{_pct(hi, digits=2)})</span></td>'
-                 f'<td>{_pct(d.get("edge"), digits=2)}</td></tr>')
-    return f"<div class='tx-scroll'><table class='tx-table'><tr>{head}</tr>{body}</table></div>"
+        verdict = i.get("verdict", i.get("status"))
+        tone_of[verdict] = TONE.get(i.get("tone"), pv.MUTED)
+        rows.append({"Idea": f"{i['id']} {i['name']}", "Family": i["family"], "Hold (days)": i["hold"],
+                     "Verdict": verdict, "Idea / yr %": _num(h.get("ann_ret")), "SPY / yr %": _num(h.get("ann_spy")),
+                     "Beat SPY %": _num(h.get("beat_rate")), "Edge %": _num(h.get("edge")),
+                     "Edge low %": _num(lo), "Edge high %": _num(hi), "Dev edge %": _num(d.get("edge"))})
+    sign = tips.sign_color(pv.GAIN, pv.LOSS)
+    st.dataframe(tips.sortable(pd.DataFrame(rows), {
+        "Hold (days)": "{:.0f}", "Idea / yr %": "{:+.1f}", "SPY / yr %": "{:+.1f}", "Beat SPY %": "{:.0f}",
+        "Edge %": "{:+.2f}", "Edge low %": "{:+.2f}", "Edge high %": "{:+.2f}", "Dev edge %": "{:+.2f}"},
+        colors={"Verdict": lambda v: tone_of.get(v, ""), "Edge %": sign, "Dev edge %": sign}),
+        hide_index=True, width="stretch", key="research_table")
 
 
 def _curve_chart(idea: dict):
@@ -101,7 +103,7 @@ def render():
             f'</div>', unsafe_allow_html=True)
         st.markdown(f'<div style="display:flex;align-items:center;font-size:13px;color:{pv.TEXT};margin:4px 0 2px">'
                     f'Holdout results{tips.tip(COLS_TIP, "l")}</div>', unsafe_allow_html=True)
-        st.markdown(_table_html(ready), unsafe_allow_html=True)
+        _render_table(ready)
         for i in failed:
             st.warning(f"{i['id']} {i['name']} failed: {i.get('error')}")
 

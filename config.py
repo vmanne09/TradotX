@@ -219,6 +219,12 @@ REVERSAL_TRADE_AFTER = os.getenv("TRADOTX_REVERSAL_TRADE_AFTER", "15:45")  # ET;
 REVERSAL_MIN_ORDER_USD = float(os.getenv("TRADOTX_REVERSAL_MIN_ORDER_USD", "2"))
 REVERSAL_REQUIRE_EDGE = os.getenv("TRADOTX_REVERSAL_REQUIRE_EDGE", "true").strip().lower() == "true"
 
+# --- Under-$10 movers list (Ticker Lookup tab, display only; see movers.py) ---
+MOVERS_MAX_PRICE = float(os.getenv("TRADOTX_MOVERS_MAX_PRICE", "10"))
+MOVERS_MIN_PRICE = float(os.getenv("TRADOTX_MOVERS_MIN_PRICE", "1"))  # skips sub-$1 penny/warrant noise
+MOVERS_MIN_VOLUME = float(os.getenv("TRADOTX_MOVERS_MIN_VOLUME", "1000000"))  # shares traded today
+MOVERS_REFRESH_SEC = int(os.getenv("TRADOTX_MOVERS_REFRESH_SEC", "300"))
+
 # 24/7 crypto breakout strategy (Alpaca crypto, USD pairs). Separate budget and daily brake.
 CRYPTO_ENABLED = os.getenv("TRADOTX_CRYPTO_ENABLED", "true").strip().lower() == "true"
 CRYPTO_PAIRS = [p.strip() for p in os.getenv("TRADOTX_CRYPTO_PAIRS", "").split(",") if p.strip()]  # empty = all

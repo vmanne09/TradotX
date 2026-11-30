@@ -15,6 +15,7 @@ import streamlit as st
 import config
 import portfolio_view as pv
 import results
+import tips
 import uptrend
 
 ET = pv.ET
@@ -70,24 +71,18 @@ def _pct(x, signed=True):
     return "—" if x != x else (f"{x * 100:+.2f}%" if signed else f"{x * 100:.0f}%")
 
 
-def _scorecard_html(card: pd.DataFrame) -> str:
-    def edge_cell(v):
-        if v != v:
-            return "<td>—</td>"
-        color = pv.GAIN if v > 0 else pv.LOSS
-        word = "ahead" if v > 0 else "behind"
-        return (f"<td><span class='tx-dot' style='background:{color}'></span>{v * 100:+.2f} pts "
-                f"<span class='tx-muted'>{word}</span></td>")
-
-    head = ("<tr><th>Strategy</th><th>Closed trades</th><th>Win rate</th><th>Avg return</th>"
-            "<th>SPY, same dates</th><th>Edge vs SPY</th><th>Total P&amp;L</th><th>Best / worst</th></tr>")
-    body = ""
-    for _, r in card.iterrows():
-        strong = " class='tx-total'" if r["Strategy"] == "All strategies" else ""
-        body += (f"<tr{strong}><td>{r['Strategy']}</td><td>{r['Trades']}</td><td>{_pct(r['Win rate'], False)}</td>"
-                 f"<td>{_pct(r['Avg return'])}</td><td>{_pct(r['SPY same dates'])}</td>{edge_cell(r['Edge vs SPY'])}"
-                 f"<td>{r['Total P&L']:+,.2f}</td><td>{_pct(r['Best'])} / {_pct(r['Worst'])}</td></tr>")
-    return f"<div class='tx-scroll'><table class='tx-table'>{head}{body}</table></div>"
+def _render_scorecard(card: pd.DataFrame):
+    pct = ["Win rate", "Avg return", "SPY same dates", "Edge vs SPY", "Best", "Worst"]
+    view = card.assign(**{c: card[c] * 100 for c in pct}).rename(columns={
+        "Trades": "Closed trades", "Win rate": "Win rate %", "Avg return": "Avg return %",
+        "SPY same dates": "SPY same dates %", "Edge vs SPY": "Edge vs SPY pts", "Best": "Best %", "Worst": "Worst %"})
+    sign = tips.sign_color(pv.GAIN, pv.LOSS)
+    st.dataframe(tips.sortable(view, {
+        "Closed trades": "{:.0f}", "Win rate %": "{:.0f}", "Avg return %": "{:+.2f}", "SPY same dates %": "{:+.2f}",
+        "Edge vs SPY pts": "{:+.2f}", "Total P&L": "{:+,.2f}", "Best %": "{:+.2f}", "Worst %": "{:+.2f}"},
+        colors={"Edge vs SPY pts": sign, "Total P&L": sign},
+        bold_rows=lambda r: r["Strategy"] == "All strategies"),
+        hide_index=True, width="stretch", key="scorecard_table")
 
 
 CSS = f"""
@@ -147,7 +142,7 @@ def _scorecard(trips: pd.DataFrame):
                         "same dates.</div>", unsafe_allow_html=True)
             return
         card = results.scorecard(trips)
-        st.markdown(_scorecard_html(card), unsafe_allow_html=True)
+        _render_scorecard(card)
         with st.expander(f"All closed trades ({len(trips)})"):
             view = trips.sort_values("exit_time", ascending=False).assign(
                 bought=lambda d: d["entry_time"].dt.strftime("%Y-%m-%d"),
