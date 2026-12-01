@@ -92,10 +92,6 @@ CSS = f"""
 .tx-table td {{ padding:7px 10px; border-bottom:1px solid {pv.GRID}; white-space:nowrap; font-variant-numeric:tabular-nums; }}
 .tx-table tr.tx-total td {{ font-weight:600; }}
 .tx-scroll {{ overflow-x:auto; }}
-.tx-dot {{ display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; }}
-.tx-muted {{ color:{pv.MUTED}; font-size:12px; }}
-.tx-banner {{ border-radius:8px; padding:10px 14px; margin:2px 0 10px; font-size:13px; color:{pv.TEXT};
-              border:1px solid {pv.GRID}; background:#20201e; }}
 </style>
 """
 

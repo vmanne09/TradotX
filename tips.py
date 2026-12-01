@@ -7,17 +7,18 @@ Works on hover and on keyboard focus/tap (the icon is focusable). CSS is injecte
 (use near a left edge), "r" opens it to the left (use near a right edge).
 """
 import html
+import time
 
 CSS = """
 .tx-tip { position:relative; display:inline-flex; align-items:center; justify-content:center; width:15px; height:15px;
-  margin-left:5px; border-radius:99px; border:1px solid #5a5a55; color:#9a998f; font:700 10px/1 Inter, system-ui, sans-serif;
+  margin-left:5px; border-radius:99px; border:1px solid #4a4318; color:#a6a18c; font:700 10px/1 Inter, system-ui, sans-serif;
   font-style:normal; cursor:help; vertical-align:middle; text-transform:none; letter-spacing:0; flex:none; }
-.tx-tip:hover, .tx-tip:focus { color:#f0efec; border-color:#c3c2b7; outline:none; }
+.tx-tip:hover, .tx-tip:focus { color:#ffd60a; border-color:#ffd60a; outline:none; box-shadow:0 0 8px rgba(255,214,10,.45); }
 .tx-tip-body { visibility:hidden; opacity:0; position:absolute; z-index:1000; top:calc(100% + 8px); left:50%;
-  transform:translateX(-50%); width:max-content; max-width:290px; background:#262624; border:1px solid #3d3d39;
-  border-radius:8px; padding:9px 11px; font:400 12px/1.5 Inter, system-ui, sans-serif; color:#e8e7e3; text-align:left;
+  transform:translateX(-50%); width:max-content; max-width:290px; background:#16150f; border:1px solid #4a4318;
+  border-radius:8px; border-top:2px solid #ffd60a; padding:9px 11px; font:400 12px/1.5 Inter, system-ui, sans-serif; color:#f6f3e6; text-align:left;
   white-space:normal; box-shadow:0 8px 24px rgba(0,0,0,.5); transition:opacity .12s; pointer-events:none; }
-.tx-tip-body b { color:#f0efec; font-weight:600; }
+.tx-tip-body b { color:#ffd60a; font-weight:600; }
 .tx-tip:hover .tx-tip-body, .tx-tip:focus .tx-tip-body { visibility:visible; opacity:1; }
 /* Streamlit stacks each element in its own box, so later elements paint over an open bubble.
    Lift whichever boxes hold the open one above their neighbours. */
@@ -79,3 +80,36 @@ def sign_color(gain: str, loss: str):
 def as_text(df, formats: dict):
     """Older name for sortable(): missing values show as an em dash and numbers still sort by value."""
     return sortable(df, formats)
+
+
+TICKER_STYLE = "color:#ffd60a;font-weight:700"  # tickers you can click read as links
+SCROLL_FLAG = "_scroll_to_lookup"  # set on a ticker click; ticker_view scrolls the lookup into view
+
+
+def ticker_link(key: str, symbols, col: str = "Ticker") -> dict:
+    """st.dataframe kwargs that make each cell in `col` a link to the Ticker Lookup.
+
+    A click on a ticker cell sets the lookup symbol; clicks on other cells do nothing. Row positions come back
+    in the original frame order even after a header sort, so `symbols` must match the frame's row order.
+    """
+    import streamlit as st
+    symbols = list(symbols)
+
+    # Act like a link, not a sticky selection: after each click the grid gets a new key, so it redraws with no
+    # highlighted cell. A leftover highlight would sit on the wrong row once rows reorder, and a second click on
+    # it would deselect instead of open.
+    gen = f"_{key}_gen"
+    wkey = f"{key}_{st.session_state.get(gen, 0)}"
+
+    def _open():
+        try:
+            cells = st.session_state[wkey]["selection"]["cells"]
+        except Exception:
+            cells = []
+        for row, c in cells:
+            if c == col and 0 <= row < len(symbols):
+                st.session_state["lookup_symbol"] = symbols[row]
+                st.session_state[SCROLL_FLAG] = time.time_ns()
+        st.session_state[gen] = st.session_state.get(gen, 0) + 1
+
+    return {"key": wkey, "on_select": _open, "selection_mode": "single-cell"}

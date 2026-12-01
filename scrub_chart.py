@@ -12,22 +12,22 @@ import json
 
 import streamlit as st
 
-UP = "#0ca30c"
-DOWN = "#e66767"
-NEUTRAL = "#9a998f"
+UP = "#2ee59d"
+DOWN = "#ff4d6d"
+NEUTRAL = "#a6a18c"
 
 _TEMPLATE = """<!doctype html>
 <html><head><meta charset="utf-8">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
 <style>
-  :root { --bg: __BG__; --text: #f0efec; --muted: #9a998f; --rule: #4a4a46; }
+  :root { --bg: __BG__; --text: #f6f3e6; --muted: #a6a18c; --rule: #3a382c; }
   html, body { margin: 0; background: var(--bg); color: var(--text);
     font-family: Inter, system-ui, sans-serif; overflow: hidden; user-select: none; }
   .head { padding: 2px 2px 0; }
   .label { font-size: 13px; color: var(--muted); font-weight: 500; letter-spacing: .02em; }
-  .value { font-size: __VALUE_SIZE__px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15;
+  .value { font-family: "JetBrains Mono", monospace; font-size: __VALUE_SIZE__px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15;
     font-variant-numeric: tabular-nums; margin-top: 2px; }
-  .change { font-size: 14px; font-weight: 600; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .change { font-family: "JetBrains Mono", monospace; font-size: 14px; font-weight: 600; margin-top: 4px; font-variant-numeric: tabular-nums; }
   .change .when { color: var(--muted); font-weight: 500; margin-left: 6px; }
   .wrap { position: relative; margin-top: 14px; }
   svg { display: block; width: 100%; touch-action: none; cursor: crosshair; }
@@ -136,7 +136,7 @@ new ResizeObserver(() => draw()).observe(wrap);
 
 
 def scrub_chart(values, labels, baseline, *, label="", period_label="", slots=None, xs=None, live=False,
-                empty="", height=260, value_size=40, bg="#121211"):
+                empty="", height=260, value_size=40, bg="#060606"):
     """Render the chart. `labels` are the per-point strings shown while scrubbing."""
     data = {
         "values": [round(float(v), 4) for v in values],

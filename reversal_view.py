@@ -58,7 +58,7 @@ def render():
         elif active:
             state, tone = f"Holding basket from {active[0]['basket']}; sells after {config.REVERSAL_TRADE_AFTER} ET on {active[0]['exit_due']}", pv.GAIN
         elif ok:
-            state, tone = f"Next basket buys today after {config.REVERSAL_TRADE_AFTER} ET (market days only)", "#e0a400"
+            state, tone = f"Next basket buys today after {config.REVERSAL_TRADE_AFTER} ET (market days only)", "#ff9f1c"
         else:
             state, tone = f"Waiting: {why}", pv.MUTED
         st.markdown(f'<div class="tx-banner"><span class="tx-dot" style="background:{tone}"></span>{state}</div>',

@@ -7,7 +7,6 @@ Caveat: the universe is today's listed stocks, so stocks that were delisted sinc
 (survivorship bias). That flatters results slightly; treat replay numbers as optimistic.
 """
 from datetime import date, datetime, time as dtime, timedelta, timezone
-from pathlib import Path
 
 import pandas as pd
 

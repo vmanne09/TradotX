@@ -14,7 +14,6 @@ Look-ahead control: candidates are pre-selected only with information known at 0
 from dataclasses import dataclass
 from datetime import date, time as dtime, timedelta
 
-import numpy as np
 import pandas as pd
 
 import config

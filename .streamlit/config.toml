@@ -1,10 +1,10 @@
 [theme]
 base = "dark"
-primaryColor = "#3987e5"
-backgroundColor = "#121211"
-secondaryBackgroundColor = "#1a1a19"
-textColor = "#f0efec"
-borderColor = "#2a2a28"
+primaryColor = "#ffd60a"
+backgroundColor = "#060606"
+secondaryBackgroundColor = "#0e0e0c"
+textColor = "#f6f3e6"
+borderColor = "#2b2814"
 font = "Inter"
 baseRadius = "0.75rem"
 showWidgetBorder = true

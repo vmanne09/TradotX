@@ -7,7 +7,7 @@ import portfolio_view as pv
 import tips
 from research import queue
 
-TONE = {"good": "#0ca30c", "warn": "#e0a400", "bad": pv.LOSS, "neutral": pv.MUTED}
+TONE = {"good": "#2ee59d", "warn": "#ff9f1c", "bad": pv.LOSS, "neutral": pv.MUTED}
 
 METHOD_TIP = ("**How every idea is tested, identically:** the ~800 most liquid US stocks, 5 years of daily "
               "prices. On each rebalance day the idea picks its top 10 (or, for timing ideas, SPY or cash), buys at "

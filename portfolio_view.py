@@ -21,19 +21,20 @@ import streamlit as st
 
 import config
 import database
+import theme
 from scrub_chart import scrub_chart
 
 # ---- Palette (reference dark-mode palette; categorical slots in fixed order) ----
-PORTFOLIO = "#3987e5"   # series 1 (blue)
-BENCH = "#d95926"       # series 2 (orange)
-GAIN = "#3987e5"        # diverging: blue pole
-LOSS = "#e66767"        # diverging: red pole
-MID = "#383835"         # diverging neutral midpoint
-CASH = "#4a4a46"        # recessive neutral for "unallocated"
-TEXT = "#f0efec"
-MUTED = "#c3c2b7"
-GRID = "#2a2a28"
-SURFACE = "#1a1a19"
+PORTFOLIO = theme.PORTFOLIO  # series 1 (yellow)
+BENCH = theme.BENCH          # series 2 (cyan)
+GAIN = theme.GAIN            # money up
+LOSS = theme.LOSS            # money down
+MID = theme.NEUTRAL          # diverging neutral midpoint
+CASH = theme.CASH            # recessive neutral for "unallocated"
+TEXT = theme.TEXT
+MUTED = theme.MUTED
+GRID = theme.BORDER
+SURFACE = theme.SURFACE
 ET = "America/New_York"
 
 RANGES = {"1D": ("1D", "5Min"), "1W": ("1W", "1H"), "1M": ("1M", "1D"), "3M": ("3M", "1D"), "1Y": ("1A", "1D")}
@@ -294,7 +295,9 @@ def _crypto_rows(where: str, params=()) -> pd.DataFrame:
 def _finish(chart, height):
     return chart.properties(height=height).configure_view(strokeWidth=0).configure(
         background="transparent", font="Inter, system-ui, sans-serif").configure_axis(
-        labelColor=MUTED, labelFontSize=11, gridColor=GRID, domain=False, ticks=False, titleColor=MUTED)
+        labelColor=MUTED, labelFontSize=11, labelFont="JetBrains Mono, monospace", gridColor=GRID,
+        gridDash=[2, 4], domain=False, ticks=False, titleColor=MUTED).configure_legend(
+        labelColor=MUTED, titleColor=MUTED, labelFont="Inter, system-ui, sans-serif")
 
 
 def _x_time(df):
@@ -338,7 +341,7 @@ def performance_chart(hist: pd.DataFrame, bench: pd.DataFrame):
     return _finish(alt.layer(zero, lines, end_labels, targets, rule, dots), 300)
 
 
-ALLOC_COLORS = ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#0ca30c", "#9085e9", "#e66767"]
+ALLOC_COLORS = theme.CATEGORICAL
 
 
 def allocation_html(cash: float, positions: list) -> str:
@@ -416,8 +419,45 @@ def heatmap_chart(df: pd.DataFrame, columns: int = 8):
 
 
 # ============================== layout ==============================
-def _card_title(title: str, note: str = ""):
-    st.markdown(f"<div class='tx-card-title'>{title}</div>"
+CARD_TIPS = {  # title prefix -> info-icon text
+    "Performance vs S&P 500": "Your account and SPY (an S&P 500 index fund) on one % scale, both starting at 0% at "
+                              "the left edge of the range. Above the cyan line = beating the market over this range.",
+    "Weekly risk governor": "**Profit lock:** once the week's gain reaches this, new entries pause to protect it.\n"
+                            "**Drawdown brake:** once the week's loss reaches this, new entries pause to stop the "
+                            "bleeding. Open positions keep their own stops either way. Resets each Monday.",
+    "Where the money is": "How the account splits between open positions and cash. Each colour is one position; "
+                          "the grey end is uninvested cash.",
+    "Open positions": "One bar per open position: unrealized gain (green) or loss (red) in dollars at the current "
+                      "price. Expand the table below for shares, entry and returns.",
+    "Top gainers": "The biggest % gainers today across ~6,000 US stocks that pass the momentum scanner's price and "
+                   "volume filters, ranked by today's change.",
+    "Swing watchlist": "Today's % change for each stock on the swing watchlist. Green up, red down; darker = bigger "
+                       "move.",
+    "Crypto · 24h": "24-hour % change for the crypto pairs the crypto bot watches. Crypto trades around the clock.",
+    "Crypto bot": "The crypto breakout bot's recent trades. Its stop-loss orders sit on Alpaca's servers, so they "
+                  "work even if this computer is off.",
+    "Momentum trades today": "Today's momentum orders and how fast they executed.\n**Quote age:** how old the price "
+                             "was when the bot decided. **Order ack:** how long Alpaca took to accept the order. "
+                             "**Slippage:** fill price vs decision price.",
+    "Account vs S&P 500": "The paper account's value against holding SPY over the same dates, both starting at 0%.",
+    "Scorecard by strategy": "Closed trades grouped by the agent that made them. **Edge vs SPY** = average return "
+                             "minus what SPY did over the same days; positive means the strategy beat simply "
+                             "holding the market. Click a column header to sort.",
+    "Steady Uptrend": "Picks the Steady Uptrend agent is holding, with cost, current value, stop and planned sell "
+                      "date.",
+    "Session simulator": "A what-if replay, no orders: after each close the day's 1-minute bars run through the "
+                         "momentum rules in four time windows, each with its own simulated $1,000.",
+    "Last ": "Each bar is what all four simulated sessions together would have made that day. Hover a bar for the "
+             "per-session split; the table below totals each session.",
+}
+
+
+def _card_title(title: str, note: str = "", tip: str | None = None):
+    import tips as _tips
+    if tip is None:
+        tip = next((t for k, t in CARD_TIPS.items() if title.startswith(k)), "")
+    st.markdown(f"<div class='tx-card-title' style='display:flex;align-items:center'>{title}"
+                f"{_tips.tip(tip, 'l') if tip else ''}</div>"
                 + (f"<div class='tx-card-note'>{note}</div>" if note else ""), unsafe_allow_html=True)
 
 
@@ -493,12 +533,15 @@ def render(watchlist):
         # ---- stat tiles ----
         t = st.columns(4)
         t[0].metric("Today", f"{today_pl:+,.2f}", f"{(today_pl / last_close * 100) if last_close else 0:+.2f}%",
-                    border=True)
+                    border=True, help="Change in account value since yesterday's close, in dollars and percent.")
         t[1].metric("This week", f"{week_pl:+,.2f}", f"{(week_pl / week_start * 100) if week_start else 0:+.2f}%",
-                    border=True)
-        t[2].metric("Unrealized", f"{unrealized:+,.2f}", f"{len(positions)} open", delta_color="off", border=True)
+                    border=True, help="Change since the start of the trading week. The weekly risk governor "
+                    "pauses new entries at its profit lock or drawdown brake.")
+        t[2].metric("Unrealized", f"{unrealized:+,.2f}", f"{len(positions)} open", delta_color="off", border=True,
+                    help="Gain or loss on positions still open, if they were sold at the current price.")
         t[3].metric("Buying power", f"${float(account.get('buying_power') or cash):,.2f}",
-                    f"cash ${cash:,.0f}", delta_color="off", border=True)
+                    f"cash ${cash:,.0f}", delta_color="off", border=True,
+                    help="How much the account can spend on new orders right now.")
 
         # ---- 2. performance vs SPY | governor + allocation ----
         left, right = st.columns([7, 3], gap="medium")
@@ -536,7 +579,7 @@ def render(watchlist):
             probe_syms = {r["symbol"] for r in probes.rows("entry_date >= ?", (recent,))}  # probes held now
             import reversal
             reversal_syms = reversal.owned_symbols()
-            _card_title("Open positions · live P&L", "Blue = gain, red = loss; values are signed")
+            _card_title("Open positions · live P&L", "Green = gain, red = loss; values are signed")
             if not positions:
                 st.markdown("<div class='tx-empty'>No open positions yet. Bars appear here as soon as the bot buys."
                             "</div>", unsafe_allow_html=True)
@@ -583,7 +626,7 @@ def render(watchlist):
                     labels = []
                 scrub_chart(closes, labels, s_base, label=f"{symbol} · crypto, 24/7",
                             period_label="Past 24 hours" if range_key == "1D" else PERIOD_LABEL[range_key],
-                            live=True, value_size=30, height=220, bg="#1a1a19",
+                            live=True, value_size=30, height=220, bg=theme.SURFACE,
                             empty=f"No {range_key} price data for {symbol}.")
             else:
                 times, closes, s_base = _stock_series(symbol, range_key)
@@ -591,7 +634,7 @@ def render(watchlist):
                             label=symbol, period_label=PERIOD_LABEL[range_key],
                             slots=SESSION_SLOTS_5MIN if range_key == "1D" else None,
                             xs=_session_slots(times, range_key), live=is_open, value_size=30, height=220,
-                            bg="#1a1a19", empty=f"No {range_key} price data for {symbol}.")
+                            bg=theme.SURFACE, empty=f"No {range_key} price data for {symbol}.")
 
         # ---- 4. market pulse ----
         g, h = st.columns([4, 6], gap="medium")

@@ -6,9 +6,9 @@ from alpaca.data.historical.screener import ScreenerClient
 import config
 import movers
 import tips
-from portfolio_view import GAIN, LOSS, MUTED, TEXT
+from portfolio_view import GAIN, LOSS, MUTED
 
-PASS_C = "#0ca30c"
+PASS_C = "#2ee59d"
 LONG = {short: name for name, short in movers.SHORT.items()}
 MIN_OPTS = {"Any": 0, "2 ✓": 2, "3 ✓": 3, "4 ✓": 4}
 
@@ -62,9 +62,9 @@ def _tick_color(v):
 def render_table(rows: list[dict]):
     df = table_frame(rows)
     styled = df.style.map(_tick_color, subset=list(TICK_COLS.values())).map(
-        lambda v: f"color:{GAIN}", subset=["Day %"])
+        lambda v: f"color:{GAIN}", subset=["Day %"]).map(lambda v: tips.TICKER_STYLE, subset=["Ticker"])
     num = st.column_config.NumberColumn
-    st.dataframe(styled, hide_index=True, width="stretch", key="movers_table", column_config={
+    st.dataframe(styled, hide_index=True, width="stretch", **tips.ticker_link("movers_table", df["Ticker"]), column_config={
         "Ticker": st.column_config.TextColumn("Ticker", pinned=True),
         "Price": num("Price", format="$%.2f"),
         "Day %": num("Day %", format="%+.1f%%", help="Change vs yesterday's close"),
@@ -80,13 +80,6 @@ def render_table(rows: list[dict]):
         "Trend": st.column_config.TextColumn("Trend", help="Uptrend: price and 20-day avg above the 50-day",
                                              width="small"),
     })
-
-
-def _open_pick():
-    pick = st.session_state.get("movers_pick")
-    if pick:
-        st.session_state["lookup_symbol"] = pick
-    st.session_state["movers_pick"] = None
 
 
 def _refresh():
@@ -145,8 +138,6 @@ def render(data_client):
                         f'{config.MOVERS_REFRESH_SEC / 60:g} minutes.</div>', unsafe_allow_html=True)
         else:
             st.markdown(f'<div style="display:flex;align-items:center;font-size:12px;color:{MUTED};margin:2px 0 4px">'
-                        f'Matching: {rule} · click a column header to sort{tips.tip(TICKS_TIP, "l")}</div>', unsafe_allow_html=True)
+                        f'Matching: {rule} · click a ticker to open it · click a header to sort{tips.tip(TICKS_TIP, "l")}</div>', unsafe_allow_html=True)
             render_table(shown)
-            st.pills("Open in lookup", [r["symbol"] for r in shown[:20]], key="movers_pick",
-                     label_visibility="collapsed", on_change=_open_pick)
         st.caption(RISK_NOTE)

@@ -12,7 +12,6 @@ weekly governor; those aren't modelled. Equal position size per trade.
 """
 from datetime import date, timedelta
 
-import numpy as np
 import pandas as pd
 
 import config

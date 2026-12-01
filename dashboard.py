@@ -10,9 +10,12 @@ import indicators
 import database
 import portfolio_view
 import results_view
+import reversal
 import simulator_view
 import ticker_view
+import theme
 import tips
+import uptrend
 
 from alpaca.data.historical import StockHistoricalDataClient
 from alpaca.data.requests import StockBarsRequest
@@ -28,59 +31,7 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-st.markdown("""
-<style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
-    html, body, [class*="css"] { font-family: 'Inter', system-ui, sans-serif; }
-    .block-container { padding-top: 1.4rem; padding-bottom: 2.5rem; max-width: 1480px; }
-    header[data-testid="stHeader"] { background: transparent; }
-
-    /* Cards */
-    div[data-testid="stVerticalBlockBorderWrapper"] {
-        background: #1a1a19; border: 1px solid #2a2a28 !important; border-radius: 14px;
-    }
-    div[data-testid="stMetric"] {
-        background: #1a1a19; border: 1px solid #2a2a28; border-radius: 14px; padding: 14px 16px;
-    }
-    div[data-testid="stMetricLabel"] p { font-size: 0.72rem !important; letter-spacing: .06em;
-        text-transform: uppercase; color: #9a998f !important; font-weight: 600; }
-    div[data-testid="stMetricValue"] { font-size: 1.35rem !important; font-weight: 700 !important;
-        font-variant-numeric: tabular-nums; color: #f0efec !important; }
-    .tx-card-title { font-size: 0.95rem; font-weight: 600; color: #f0efec; }
-    .tx-card-note { font-size: 0.78rem; color: #9a998f; margin-top: 2px; margin-bottom: 6px; }
-    .tx-status { font-size: 0.8rem; color: #9a998f; margin: 2px 0 10px; }
-    .tx-empty { padding: 28px 12px; text-align: center; color: #9a998f; font-size: 0.88rem;
-        border: 1px dashed #2a2a28; border-radius: 10px; margin: 6px 0 4px; }
-
-    /* Meters */
-    .tx-meter { margin: 12px 0 4px; }
-    .tx-meter-head { display: flex; justify-content: space-between; font-size: 0.8rem; color: #c3c2b7; }
-    .tx-meter-fig { font-variant-numeric: tabular-nums; color: #f0efec; font-weight: 600; }
-    .tx-meter-track { height: 8px; background: #2a2a28; border-radius: 99px; margin-top: 6px; overflow: hidden; }
-    .tx-meter-fill { height: 100%; border-radius: 99px; }
-
-    /* Allocation bar */
-    .tx-seg { display: flex; gap: 2px; height: 22px; border-radius: 6px; overflow: hidden; margin: 10px 0 12px; }
-    .tx-chips { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 0.78rem; color: #c3c2b7; }
-    .tx-chip { display: inline-flex; align-items: center; gap: 6px; }
-    .tx-chip i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
-    .tx-chip b { color: #f0efec; font-weight: 600; }
-    .tx-chip em { font-style: normal; color: #9a998f; }
-
-    /* Tabs */
-    button[data-baseweb="tab"] { font-weight: 600; }
-
-    /* Signal cards (Action Desk) */
-    .entry-card { background: #1a1a19; border: 1px solid #2a2a28; border-left: 3px solid #3987e5;
-        border-radius: 12px; padding: 16px; margin-bottom: 12px; }
-    .exit-card { background: #1a1a19; border: 1px solid #2a2a28; border-left: 3px solid #e66767;
-        border-radius: 12px; padding: 16px; margin-bottom: 12px; }
-    .neutral-badge, .bull-badge, .bear-badge { padding: 2px 8px; border-radius: 99px; font-size: 0.72rem;
-        font-weight: 600; background: #2a2a28; color: #c3c2b7; }
-    .bull-badge { color: #86b6ef; }
-    .bear-badge { color: #f0a3a3; }
-</style>
-""", unsafe_allow_html=True)
+st.markdown(f"<style>{theme.CSS}</style>", unsafe_allow_html=True)
 st.markdown(f"<style>{tips.CSS}</style>", unsafe_allow_html=True)
 
 # ---------------------------------------------------------
@@ -134,22 +85,32 @@ def fetch_scanned_market_data(symbols: list[str]):
 # Top Bar & Navigation
 # ---------------------------------------------------------
 with st.sidebar:
-    st.title("⚡ TradotX")
-    st.caption("Institutional Quantitative Desk")
-    st.markdown("---")
-    
-    if st.button("🔄 Force Refresh Signals", width="stretch", type="primary"):
+    st.markdown('<div class="tx-brand">TRADOT<b>X</b></div>'
+                '<div class="tx-brand-sub">Quant command deck</div>', unsafe_allow_html=True)
+    st.write("")
+    if st.button("Refresh signals", icon=":material/refresh:", width="stretch", type="primary",
+                 help="Clears cached market data and reloads every panel."):
         st.cache_data.clear()
         st.rerun()
 
-    st.markdown("### ⚙️ System Profile")
-    st.markdown(f"- **Broker:** `{config.BROKER.upper()}`")
-    st.markdown(f"- **Account:** `{'PAPER' if config.ALPACA_PAPER else 'LIVE MONEY'}`")
-    st.markdown(f"- **Order routing:** `{'ON' if config.ENABLE_LIVE_TRADING else 'OFF'}`")
-    st.markdown(f"- **Regime Filter:** `{'ACTIVE' if config.ENABLE_REGIME_SWITCH else 'OFF'}`")
-    st.markdown(f"- **Max Positions:** `{config.MAX_OPEN_POSITIONS}`")
-    st.markdown("---")
-    st.caption(f"Last sync: {datetime.now().strftime('%H:%M:%S')}")
+    def _kv(label, value, ok=True, tip=""):
+        return (f'<div class="tx-kv"><span style="display:inline-flex;align-items:center">{label}'
+                f'{tips.tip(tip, "l") if tip else ""}</span><b class="{"" if ok else "off"}">{value}</b></div>')
+
+    st.markdown(
+        '<div class="tx-card-title" style="display:flex;align-items:center;margin:14px 0 6px">System</div>'
+        + _kv("Broker", config.BROKER.upper(), tip="Which brokerage the bot talks to.")
+        + _kv("Account", "PAPER" if config.ALPACA_PAPER else "LIVE MONEY", config.ALPACA_PAPER,
+              "PAPER = simulated money on Alpaca's paper account. Nothing here touches real funds.")
+        + _kv("Order routing", "ON" if config.ENABLE_LIVE_TRADING else "OFF", config.ENABLE_LIVE_TRADING,
+              "ON = the bot submits orders to the (paper) account. OFF = it only logs what it would do.")
+        + _kv("Regime filter", "ACTIVE" if config.ENABLE_REGIME_SWITCH else "OFF", config.ENABLE_REGIME_SWITCH,
+              "Adjusts entry rules to the market regime (bull, bear, chop) detected from price trends.")
+        + _kv("Max positions", str(config.MAX_OPEN_POSITIONS),
+              tip="Most swing positions the bot holds at once."),
+        unsafe_allow_html=True)
+    st.markdown(f'<div class="tx-status" style="margin-top:14px"><span class="tx-live"></span>'
+                f'Last sync {datetime.now().strftime("%H:%M:%S")}</div>', unsafe_allow_html=True)
 
 
 # ---------------------------------------------------------
@@ -201,6 +162,11 @@ bars_dict = fetch_scanned_market_data(TARGET_WATCHLIST)
 entry_suggestions = []
 exit_suggestions = []
 neutral_tape = []
+try:
+    other_owned = uptrend.owned_symbols() | uptrend._momentum_symbols() | reversal.owned_symbols()
+except Exception:
+    other_owned = set()
+swing_position_count = sum(1 for sym in pos_map if sym not in other_owned)
 
 for symbol in TARGET_WATCHLIST:
     df = bars_dict.get(symbol)
@@ -215,6 +181,11 @@ for symbol in TARGET_WATCHLIST:
         rsi = float(latest.get('rsi', 50.0) or 50.0)
         rvol = float(latest.get('rvol', 1.0) or 1.0)
         regime = indicators.detect_market_regime(df)
+
+        if symbol in other_owned:
+            # held by another agent (Steady Uptrend, Reversal, Momentum): the swing rules don't apply, same as the bot
+            neutral_tape.append({"symbol": symbol, "price": current_price, "rsi": rsi, "rvol": rvol, "regime": regime})
+            continue
 
         is_held = symbol in pos_map
 
@@ -268,14 +239,40 @@ for symbol in TARGET_WATCHLIST:
 # Tabs: Workflow Navigation
 # ---------------------------------------------------------
 tab_live, tab_results, tab_lookup, tab_action, tab_positions, tab_screener, tab_logs = st.tabs([
-    "Overview",
-    "Results",
-    "Ticker Lookup",
-    f"Action Desk ({len(entry_suggestions) + len(exit_suggestions)})",
-    f"Positions ({len(pos_map)})",
-    f"Swing Scanner ({len(neutral_tape)})",
-    "Bot Logs"
+    ":material/radar: Overview",
+    ":material/science: Results",
+    ":material/travel_explore: Ticker Lookup",
+    f":material/bolt: Action Desk ({len(entry_suggestions) + len(exit_suggestions)})",
+    f":material/account_balance_wallet: Positions ({len(pos_map)})",
+    f":material/filter_alt: Swing Scanner ({len(neutral_tape)})",
+    ":material/terminal: Bot Logs"
 ])
+
+
+def section_title(title: str, tip: str = "", note: str = ""):
+    """Card heading in the deck style, with an optional info icon and a one-line note."""
+    st.markdown(f'<div class="tx-card-title" style="display:flex;align-items:center">{title}'
+                f'{tips.tip(tip, "l") if tip else ""}</div>'
+                + (f'<div class="tx-card-note">{note}</div>' if note else ""), unsafe_allow_html=True)
+
+
+def empty_state(text: str):
+    st.markdown(f'<div class="tx-empty">{text}</div>', unsafe_allow_html=True)
+
+
+ACTION_TIP = ("Manual, human-in-the-loop trading on the swing watchlist.\n**Entry setups:** watchlist stocks that pass "
+              "the swing bot's entry rules right now (RSI band, volume participation, regime). The button sends a "
+              "bracket order: buy, plus a take-profit (TP) and stop-loss (SL) sized from volatility (ATR).\n**Exit "
+              "signals:** open positions that hit a stop or an exhaustion rule. Orders go to the **paper** account.")
+POSITIONS_TIP = ("Every stock position the account holds right now, straight from Alpaca. **Agent:** which "
+                 "strategy opened it and manages its exit. **Unrealized P&L** is the gain or loss if you sold at the "
+                 "current price. Click a column header to sort.")
+SCANNER_TIP = ("The swing watchlist with today's readings, for stocks that are **not** entry setups right now.\n"
+               "**RSI (14):** momentum on a 0–100 scale; below 30 is oversold, above 70 overbought. **RVOL:** today's "
+               "volume vs its 20-day average (1.0 = normal; yellow at 1.5+). **Regime:** the trend state the bot detects "
+               "(BULL / BEAR / CHOP). Click a column header to sort.")
+LOGS_TIP = ("The bot's own activity log, newest first: scans, orders, fills, pauses and errors. Use the filter to "
+            "find a ticker or a word such as ENTRY, PROBE or error.")
 
 # --- TAB 0: LIVE PORTFOLIO ---
 with tab_live:
@@ -291,141 +288,167 @@ with tab_lookup:
 
 # --- TAB 1: ACTION DESK ---
 with tab_action:
-    st.subheader("Actionable Signals (Human-In-The-Loop Execution)")
-    st.caption("Orders generated below follow your volatility and risk filters. Click execute to submit bracket orders to the broker.")
+    section_title("Action desk · manual signals", ACTION_TIP,
+                  "Signals from the swing rules on your watchlist. Each button sends a real order to the paper account.")
+    col_entry, col_exit = st.columns(2, gap="medium")
 
-    col_entry, col_exit = st.columns(2)
-
-    with col_entry:
-        st.markdown(f"#### 🟢 Entry Setups Detected ({len(entry_suggestions)})")
+    with col_entry, st.container(border=True):
+        section_title(f"Entry setups ({len(entry_suggestions)})",
+                      "Watchlist stocks passing every swing entry rule right now. TP = take-profit, SL = stop-loss.")
         if not entry_suggestions:
-            st.info("No tickers currently meet strict entry criteria (RSI + RVOL + Regime confirmation).")
+            empty_state("No watchlist stock meets the entry rules right now (RSI band + volume + regime).")
         else:
             for s in entry_suggestions:
                 sym = s["symbol"]
                 plan = s["plan"]
-                regime_style = "bull-badge" if s["regime"] == "bull" else "neutral-badge"
-
-                with st.container():
-                    st.markdown(f"""
-                    <div class="entry-card">
-                        <div style="display:flex; justify-content:space-between; align-items:center;">
-                            <span style="font-size:1.25rem; font-weight:700; color:#10b981;">{sym}</span>
-                            <span class="{regime_style}">{s["regime"].upper()} REGIME</span>
-                        </div>
-                        <div style="margin-top:8px; font-size:0.9rem; color:#e5e7eb;">
-                            <b>Market Price:</b> ${s["price"]:,.2f} &nbsp;|&nbsp; <b>RSI:</b> {s["rsi"]:.1f} &nbsp;|&nbsp; <b>RVOL:</b> {s["rvol"]:.2f}x
-                        </div>
-                        <div style="margin-top:6px; font-size:0.85rem; color:#9ca3af;">
-                            <b>Bracket Plan:</b> Buy {plan['qty']} shs &nbsp;|&nbsp; TP: <b>${plan['take_profit']:,.2f}</b> &nbsp;|&nbsp; SL: <b>${plan['stop_loss']:,.2f}</b>
-                        </div>
+                regime_style = "bull-badge" if s["regime"] == "bull" else ("bear-badge" if s["regime"] == "bear" else "neutral-badge")
+                st.markdown(f"""
+                <div class="entry-card">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                        <span style="font-family:Orbitron,sans-serif; font-size:1.15rem; font-weight:700; letter-spacing:.06em; color:{theme.GAIN};">{sym}</span>
+                        <span class="{regime_style}">{s["regime"].upper()} REGIME</span>
                     </div>
-                    """, unsafe_allow_html=True)
+                    <div style="margin-top:8px; font-size:0.88rem; color:{theme.TEXT}; font-family:'JetBrains Mono',monospace;">
+                        ${s["price"]:,.2f} &nbsp;·&nbsp; RSI {s["rsi"]:.1f} &nbsp;·&nbsp; RVOL {s["rvol"]:.2f}×
+                    </div>
+                    <div style="margin-top:6px; font-size:0.84rem; color:{theme.MUTED};">
+                        Bracket: buy <b style="color:{theme.TEXT}">{plan['qty']}</b> shares · TP <b style="color:{theme.GAIN}">${plan['take_profit']:,.2f}</b> · SL <b style="color:{theme.LOSS}">${plan['stop_loss']:,.2f}</b>
+                    </div>
+                </div>
+                """, unsafe_allow_html=True)
 
-                    btn_disabled = not engine.can_open_new_position(len(pos_map))
-                    if st.button(
-                        f"⚡ Execute Buy Bracket: {plan['qty']} {sym} @ ~${s['price']:,.2f}",
-                        key=f"buy_btn_{sym}",
-                        disabled=btn_disabled,
-                        width="stretch",
-                        type="primary"
-                    ):
-                        try:
-                            order = trading_broker.submit_entry_order(sym, s["price"], s["atr"], account_info, market_clock)
-                            if order:
-                                database.log_trade_execution(order.id, sym, plan["qty"], s["price"], plan["take_profit"], plan["stop_loss"])
-                                st.success(f"Order transmitted for {sym}! ID: {order.id}")
-                                st.cache_data.clear()
-                                st.rerun()
-                            else:
-                                st.error(f"Order for {sym} blocked by compliance guard.")
-                        except Exception as e:
-                            st.error(f"Failed to place entry for {sym}: {e}")
+                btn_disabled = not engine.can_open_new_position(swing_position_count)
+                if st.button(
+                    f"Buy bracket: {plan['qty']} {sym} @ ~${s['price']:,.2f}",
+                    key=f"buy_btn_{sym}",
+                    icon=":material/bolt:",
+                    disabled=btn_disabled,
+                    width="stretch",
+                    type="primary",
+                    help=("Max positions reached." if btn_disabled else "Sends a bracket order (entry + TP + SL) to the paper account."),
+                ):
+                    try:
+                        order = trading_broker.submit_entry_order(sym, s["price"], s["atr"], account_info, market_clock)
+                        if order:
+                            database.log_trade_execution(order.id, sym, plan["qty"], s["price"], plan["take_profit"], plan["stop_loss"])
+                            st.success(f"Order transmitted for {sym}! ID: {order.id}")
+                            st.cache_data.clear()
+                            st.rerun()
+                        else:
+                            st.error(f"Order for {sym} blocked by compliance guard.")
+                    except Exception as e:
+                        st.error(f"Failed to place entry for {sym}: {e}")
 
-    with col_exit:
-        st.markdown(f"#### 🔴 Exit & Take-Profit Signals ({len(exit_suggestions)})")
+    with col_exit, st.container(border=True):
+        section_title(f"Exit signals ({len(exit_suggestions)})",
+                      "Open positions that hit a stop-loss or a momentum-exhaustion exit rule.")
         if not exit_suggestions:
-            st.info("No open positions have hit stop-loss or momentum exhaustion triggers.")
+            empty_state("No open position has hit a stop-loss or exit trigger.")
         else:
             for x in exit_suggestions:
                 sym = x["symbol"]
-                pnl_color = "#10b981" if x["unrealized_pl"] >= 0 else "#ef4444"
-
-                with st.container():
-                    st.markdown(f"""
-                    <div class="exit-card">
-                        <div style="display:flex; justify-content:space-between; align-items:center;">
-                            <span style="font-size:1.25rem; font-weight:700; color:#ef4444;">{sym}</span>
-                            <span class="neutral-badge">{x["reason"]}</span>
-                        </div>
-                        <div style="margin-top:8px; font-size:0.9rem; color:#e5e7eb;">
-                            <b>Exit Price:</b> ${x["current_price"]:,.2f} &nbsp;|&nbsp; <b>Hold:</b> {x["qty"]:g} shs
-                        </div>
-                        <div style="margin-top:6px; font-size:0.9rem; color:{pnl_color}; font-weight:600;">
-                            P&L: ${x["unrealized_pl"]:+,.2f} ({x["pl_pct"]:+.2f}%)
-                        </div>
+                pnl_color = theme.GAIN if x["unrealized_pl"] >= 0 else theme.LOSS
+                st.markdown(f"""
+                <div class="exit-card">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                        <span style="font-family:Orbitron,sans-serif; font-size:1.15rem; font-weight:700; letter-spacing:.06em; color:{theme.LOSS};">{sym}</span>
+                        <span class="neutral-badge">{x["reason"]}</span>
                     </div>
-                    """, unsafe_allow_html=True)
+                    <div style="margin-top:8px; font-size:0.88rem; color:{theme.TEXT}; font-family:'JetBrains Mono',monospace;">
+                        ${x["current_price"]:,.2f} &nbsp;·&nbsp; {x["qty"]:g} shares held
+                    </div>
+                    <div style="margin-top:6px; font-size:0.9rem; color:{pnl_color}; font-weight:600; font-family:'JetBrains Mono',monospace;">
+                        P&L {x["unrealized_pl"]:+,.2f} ({x["pl_pct"]:+.2f}%)
+                    </div>
+                </div>
+                """, unsafe_allow_html=True)
 
-                    if x["pending"]:
-                        st.warning(f"An exit order is already pending for {sym}.")
-                    else:
-                        if st.button(f"🛑 Close Position ({x['qty']:g} {sym})", key=f"exit_btn_{sym}", width="stretch"):
-                            try:
-                                order = trading_broker.submit_exit_order(sym, x["signed_qty"], position_side=x["side"])
-                                st.success(f"Exit order sent for {sym}!")
-                                st.cache_data.clear()
-                                st.rerun()
-                            except Exception as e:
-                                st.error(f"Failed to submit exit for {sym}: {e}")
+                if x["pending"]:
+                    st.warning(f"An exit order is already pending for {sym}.")
+                else:
+                    if st.button(f"Close position ({x['qty']:g} {sym})", key=f"exit_btn_{sym}", icon=":material/close:",
+                                 width="stretch", help="Sends a market order to sell the whole position."):
+                        try:
+                            trading_broker.submit_exit_order(sym, x["signed_qty"], position_side=x["side"])
+                            st.success(f"Exit order sent for {sym}!")
+                            st.cache_data.clear()
+                            st.rerun()
+                        except Exception as e:
+                            st.error(f"Failed to submit exit for {sym}: {e}")
 
 # --- TAB 2: ACTIVE PORTFOLIO ---
 with tab_positions:
-    st.subheader("Active Holdings")
-    if not pos_map:
-        st.info("Your portfolio currently holds zero open stock positions.")
-    else:
-        pos_rows = []
-        for sym, data in pos_map.items():
-            pos_rows.append({
-                "Symbol": sym,
-                "Side": data["side"].upper(),
-                "Shares": float(data['qty']),
-                "Avg Entry": float(data['avg_entry']),
-                "Current": float(data['current_price']),
-                "Unrealized P&L": float(data['unrealized_pl']),
-                "Return (%)": float(data['pl_pct'])
-            })
-        st.dataframe(tips.sortable(pd.DataFrame(pos_rows), {
-            "Shares": "{:g}", "Avg Entry": "${:,.2f}", "Current": "${:,.2f}", "Unrealized P&L": "{:+,.2f}",
-            "Return (%)": "{:+.2f}%"}, colors={"Unrealized P&L": tips.sign_color("#0ca30c", "#e66767"),
-                                              "Return (%)": tips.sign_color("#0ca30c", "#e66767")}),
-            width="stretch", hide_index=True)
-    st.subheader("Paper account results")
+    with st.container(border=True):
+        section_title(f"Active holdings ({len(pos_map)})", POSITIONS_TIP, "Live from the paper account.")
+        if not pos_map:
+            empty_state("The account holds no stock positions right now.")
+        else:
+            try:
+                owner = ({s: "Momentum" for s in uptrend._momentum_symbols()}
+                         | {s: "Reversal (Q1)" for s in reversal.owned_symbols()}
+                         | {s: "Steady Uptrend" for s in uptrend.owned_symbols()})
+            except Exception:
+                owner = {}
+            pos_rows = []
+            for sym, data in pos_map.items():
+                pos_rows.append({
+                    "Symbol": sym,
+                    "Agent": owner.get(sym, "Swing"),
+                    "Side": data["side"].upper(),
+                    "Shares": float(data['qty']),
+                    "Avg Entry": float(data['avg_entry']),
+                    "Current": float(data['current_price']),
+                    "Unrealized P&L": float(data['unrealized_pl']),
+                    "Return (%)": float(data['pl_pct'])
+                })
+            st.dataframe(tips.sortable(pd.DataFrame(pos_rows), {
+                "Shares": "{:g}", "Avg Entry": "${:,.2f}", "Current": "${:,.2f}", "Unrealized P&L": "{:+,.2f}",
+                "Return (%)": "{:+.2f}%"}, colors={"Unrealized P&L": tips.sign_color(theme.GAIN, theme.LOSS),
+                                                  "Return (%)": tips.sign_color(theme.GAIN, theme.LOSS)}),
+                width="stretch", hide_index=True)
+    st.write("")
+    section_title("Paper account results", "How the account and each strategy did against simply holding SPY.")
     results_view.render()
 
 # --- TAB 3: STRATEGY SCANNER ---
 with tab_screener:
-    st.subheader("Target Watchlist Technical Grid")
-    if neutral_tape:
-        df_tape = pd.DataFrame(neutral_tape)
-        df_tape["Price"] = df_tape["price"].astype(float)
-        df_tape["RSI (14)"] = df_tape["rsi"].astype(float)
-        df_tape["RVOL"] = df_tape["rvol"].astype(float)
-        df_tape["Regime"] = df_tape["regime"].str.upper()
-        df_tape = df_tape[["symbol", "Price", "RSI (14)", "RVOL", "Regime"]].rename(columns={"symbol": "Ticker"})
-        st.dataframe(tips.sortable(df_tape, {"Price": "${:,.2f}", "RSI (14)": "{:.1f}", "RVOL": "{:.2f}"}),
-                     width="stretch", hide_index=True)
+    with st.container(border=True):
+        section_title(f"Swing watchlist · technical grid ({len(neutral_tape)})", SCANNER_TIP,
+                      "Watchlist stocks that are not entry setups right now. Entry setups appear on the Action desk.")
+        if neutral_tape:
+            df_tape = pd.DataFrame(neutral_tape)
+            df_tape["Price"] = df_tape["price"].astype(float)
+            df_tape["RSI (14)"] = df_tape["rsi"].astype(float)
+            df_tape["RVOL"] = df_tape["rvol"].astype(float)
+            df_tape["Regime"] = df_tape["regime"].str.upper()
+            df_tape = df_tape[["symbol", "Price", "RSI (14)", "RVOL", "Regime"]].rename(columns={"symbol": "Ticker"})
+            regime_c = {"BULL": theme.GAIN, "BEAR": theme.LOSS}
+            st.dataframe(tips.sortable(df_tape, {"Price": "${:,.2f}", "RSI (14)": "{:.1f}", "RVOL": "{:.2f}"},
+                                       colors={"Regime": lambda v: regime_c.get(v, theme.MUTED),
+                                               "RVOL": lambda v: theme.ACCENT if v >= 1.5 else ""}),
+                         width="stretch", hide_index=True, height=min(36 * (len(df_tape) + 1) + 4, 720))
+        else:
+            empty_state("No watchlist data yet. It fills in once market data loads; every watchlist stock that "
+                        "isn't an entry setup is listed here.")
 
 # --- TAB 4: BOT TELEMETRY LOGS ---
 with tab_logs:
-    st.subheader("System Telemetry Logs")
-    try:
-        with sqlite3.connect(database.DB_NAME, timeout=10) as conn:
-            logs_df = pd.read_sql_query("SELECT timestamp, message FROM bot_logs ORDER BY id DESC LIMIT 200", conn)
-        if not logs_df.empty:
-            st.dataframe(logs_df, width="stretch", hide_index=True)
-        else:
-            st.info("No system activity logs recorded yet.")
-    except Exception as exc:
-        st.warning(f"Could not load bot logs: {exc}")
+    with st.container(border=True):
+        section_title("Bot telemetry", LOGS_TIP, "Latest 200 entries from the background bot, newest first.")
+        try:
+            with sqlite3.connect(database.DB_NAME, timeout=10) as conn:
+                logs_df = pd.read_sql_query("SELECT timestamp, message FROM bot_logs ORDER BY id DESC LIMIT 200", conn)
+            if not logs_df.empty:
+                q = st.text_input("Filter logs", placeholder="Filter: ticker, ENTRY, PROBE, error…",
+                                  label_visibility="collapsed", key="log_filter")
+                if q:
+                    logs_df = logs_df[logs_df["message"].str.contains(q, case=False, regex=False, na=False)]
+                st.dataframe(logs_df, width="stretch", hide_index=True, height=520,
+                             column_config={"timestamp": st.column_config.TextColumn("Time", width="small"),
+                                            "message": st.column_config.TextColumn("Message", width="large")})
+                if q and logs_df.empty:
+                    st.caption(f"No log lines contain “{q}”.")
+            else:
+                empty_state("No bot activity logged yet. Lines appear once the background bot is running.")
+        except Exception as exc:
+            st.warning(f"Could not load bot logs: {exc}")

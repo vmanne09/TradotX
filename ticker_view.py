@@ -19,9 +19,9 @@ import top_view
 from portfolio_view import GAIN, LOSS, MUTED, PORTFOLIO, TEXT, _clock, _finish
 
 SYMBOL_RE = re.compile(r"^[A-Z][A-Z.]{0,5}$")
-EMA20_C, EMA50_C = "#d95926", "#7a7970"  # categorical slot 2, recessive gray
-UP_C, DOWN_C = "#0ca30c", LOSS  # bullish green, bearish red
-TONE = {"good": "#0ca30c", "warn": "#e0a400", "bad": LOSS, "neutral": MUTED}
+EMA20_C, EMA50_C = "#ff9f1c", "#6f6b5c"  # categorical slot 2, recessive gray
+UP_C, DOWN_C = "#2ee59d", LOSS  # bullish green, bearish red
+TONE = {"good": "#2ee59d", "warn": "#ff9f1c", "bad": LOSS, "neutral": MUTED}
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -47,8 +47,8 @@ def _long_history(_client, symbol: str) -> pd.DataFrame:
     return df.xs(symbol, level="symbol").copy() if not df.empty else df
 
 
-LABEL = "font-size:.72rem;letter-spacing:.06em;text-transform:uppercase;color:#9a998f;font-weight:600"
-CARD = "background:#1a1a19;border:1px solid #2a2a28;border-radius:14px;padding:14px 16px"
+LABEL = "font-size:.72rem;letter-spacing:.06em;text-transform:uppercase;color:#a6a18c;font-weight:600"
+CARD = "background:#0e0e0c;border:1px solid #2b2814;border-radius:14px;padding:14px 16px"
 
 
 def _odds_card(h: dict, position_usd: float, align: str = "c") -> str:
@@ -73,21 +73,21 @@ def _odds_card(h: dict, position_usd: float, align: str = "c") -> str:
             f'font-variant-numeric:tabular-nums;margin-top:6px">{p * 100:.0f}% {word}{tips.tip(ODDS_PCT_TIP, align)}</div>'
             f'<div style="display:flex;align-items:center;flex-wrap:wrap;font-size:1.05rem;font-weight:700;color:{c};'
             f'font-variant-numeric:tabular-nums">{sign}${abs(h["usd_per_share"]):,.2f}'
-            f'<span style="font-size:.78rem;font-weight:500;color:#9a998f;margin-left:5px">per share, typical</span>'
+            f'<span style="font-size:.78rem;font-weight:500;color:#a6a18c;margin-left:5px">per share, typical</span>'
             f'{tips.tip(ODDS_USD_TIP, align)}</div>'
-            f'<div style="font-size:.8rem;color:#c3c2b7;margin-top:2px">{pos_sign}${abs(h["usd_position"]):,.2f} on a ${position_usd:,.0f} position</div>'
+            f'<div style="font-size:.8rem;color:#a6a18c;margin-top:2px">{pos_sign}${abs(h["usd_position"]):,.2f} on a ${position_usd:,.0f} position</div>'
             f'<div style="display:flex;gap:2px;height:8px;border-radius:99px;overflow:hidden;margin:10px 0 4px">'
             f'<i style="width:{h["p_up"] * 100:.1f}%;background:{UP_C}"></i><i style="width:{h["p_down"] * 100:.1f}%;background:{DOWN_C}"></i></div>'
-            f'<div style="display:flex;justify-content:space-between;font-size:.75rem;color:#9a998f">'
+            f'<div style="display:flex;justify-content:space-between;font-size:.75rem;color:#a6a18c">'
             f'<span>Up {h["p_up"] * 100:.0f}%</span><span>Down {h["p_down"] * 100:.0f}%</span></div>'
-            f'<div style="font-size:.76rem;line-height:1.55;color:#9a998f;margin-top:8px;padding-top:8px;'
-            f'border-top:1px solid #2a2a28">'
+            f'<div style="font-size:.76rem;line-height:1.55;color:#a6a18c;margin-top:8px;padding-top:8px;'
+            f'border-top:1px solid #2b2814">'
             f'<div style="display:flex;align-items:center">Range and sample{tips.tip(ODDS_DETAIL_TIP, align)}</div>'
-            f'<div>8 in 10: <b style="color:#c3c2b7;font-weight:500;font-variant-numeric:tabular-nums">'
+            f'<div>8 in 10: <b style="color:#a6a18c;font-weight:500;font-variant-numeric:tabular-nums">'
             f'${h["price_lo"]:,.2f}–${h["price_hi"]:,.2f}</b></div>'
-            f'<div><b style="color:#c3c2b7;font-weight:500">{h["similar_days"]}</b> similar days '
+            f'<div><b style="color:#a6a18c;font-weight:500">{h["similar_days"]}</b> similar days '
             f'(≈{h["independent"]} independent)</div>'
-            f'<div>Any day: <b style="color:#c3c2b7;font-weight:500">{h["p_up_overall"] * 100:.0f}% up</b></div>'
+            f'<div>Any day: <b style="color:#a6a18c;font-weight:500">{h["p_up_overall"] * 100:.0f}% up</b></div>'
             f'</div></div>')
 
 
@@ -174,12 +174,13 @@ def _tile(label: str, value: str, note: str = "", color: str = TEXT, tip_text: s
     t = tips.tip(tip_text, align) if tip_text else ""
     return (f'<div style="{CARD};height:100%">'
             f'<div style="{LABEL};display:flex;align-items:center">{label}{t}</div>'
-            f'<div style="font-size:1.35rem;font-weight:700;color:{color};font-variant-numeric:tabular-nums;margin-top:4px">{value}</div>'
-            f'<div style="font-size:.78rem;color:#9a998f;margin-top:2px">{note}</div></div>')
+            f'<div style="font-family:JetBrains Mono,monospace;font-size:clamp(1rem,1.45vw,1.25rem);font-weight:600;color:{color};font-variant-numeric:tabular-nums;margin-top:4px;overflow-wrap:normal;word-break:keep-all">{value}</div>'
+            f'<div style="font-size:.78rem;color:#a6a18c;margin-top:2px">{note}</div></div>')
 
 
 def render(data_client):
-    main, side = st.columns([2.7, 1.3], gap="medium")
+    st.markdown('<div id="tx-lookup-top"></div>', unsafe_allow_html=True)
+    main, side = st.columns([2.5, 1.5], gap="medium")
     with main:
         _render_lookup(data_client)
     with side:
@@ -188,6 +189,24 @@ def render(data_client):
     movers_view.render(data_client)
     st.write("")
     top_view.render()
+    _scroll_to_lookup()
+
+
+def _scroll_to_lookup():
+    """After a ticker click in any table, bring the lookup card into view (set by tips.ticker_link)."""
+    n = st.session_state.pop(tips.SCROLL_FLAG, None)
+    if not n:
+        return
+    # The iframe shares the app's origin, so it can scroll the parent page. `n` changes per click, so
+    # Streamlit re-mounts the frame and the script runs again.
+    st.iframe(
+        f"""<script>/* {n} */
+        setTimeout(function () {{
+          var d = window.parent.document, m = d.querySelector('[data-testid="stMain"]');
+          if (m) m.scrollTo({{top: 0, behavior: "smooth"}});  // tab bar + lookup card
+          else {{ var a = d.getElementById("tx-lookup-top"); if (a) a.scrollIntoView({{behavior: "smooth"}}); }}
+        }}, 250);
+        </script>""", height=1)
 
 
 def _next_open():
@@ -219,7 +238,7 @@ def _lookup(data_client, symbol: str):
 
 
 def _recent_df(rows: list[dict]) -> pd.DataFrame:
-    return pd.DataFrame([{"Tkr": r["symbol"], "Buy lo": r["zone_low"], "Buy hi": r["zone_high"], "Tgt": r["target"],
+    return pd.DataFrame([{"Tkr": r["symbol"], "Buy ≤": r["zone_high"], "Tgt": r["target"],
                           "Stop": r["stop"], "✓": sum(1 for _, ok in r["checks"] if ok), "_tone": r["tone"],
                           "_n": len(r["checks"])} for r in rows])
 
@@ -230,10 +249,10 @@ def _render_recent_table(rows: list[dict]):
     n = int(df["_n"].max()) if len(df) else 4
     price = "{:,.2f}"
     st.dataframe(tips.sortable(df.drop(columns=["_tone", "_n"]),
-                               {"Buy lo": price, "Buy hi": price, "Tgt": price, "Stop": price, "✓": f"{{:.0f}}/{n}"},
+                               {"Buy ≤": price, "Tgt": price, "Stop": price, "✓": f"{{:.0f}}/{n}"},
                                colors={"Tkr": lambda v: TONE.get(tone.get(v), MUTED),
-                                       "✓": lambda v: "#0ca30c" if v >= n else ("#e0a400" if v >= n - 1 else LOSS)}),
-                 hide_index=True, width="stretch", key="recent_table")
+                                       "✓": lambda v: "#2ee59d" if v >= n else ("#ff9f1c" if v >= n - 1 else LOSS)}),
+                 hide_index=True, width="stretch", **tips.ticker_link("recent_table", df["Tkr"], "Tkr"))
 
 
 def _render_recent():
@@ -245,15 +264,6 @@ def _render_recent():
             st.markdown('<div class="tx-empty">Tickers you assess appear here.</div>', unsafe_allow_html=True)
             return
         _render_recent_table(rows)
-        st.pills("Reopen", [r["symbol"] for r in rows], key="recent_pick", label_visibility="collapsed",
-                 on_change=_reopen_pick)
-
-
-def _reopen_pick():
-    pick = st.session_state.get("recent_pick")
-    if pick:
-        st.session_state["lookup_symbol"] = pick
-    st.session_state["recent_pick"] = None  # chips act as buttons, not a sticky selection
 
 
 def _freshness(payload: dict) -> str:
@@ -295,7 +305,7 @@ def _render_lookup(data_client):
         f'<div style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin:6px 0 0">'
         f'<span style="font-size:1.6rem;font-weight:700;color:{TEXT}">{symbol}</span>'
         f'<span style="font-size:1.6rem;font-weight:700;color:{TEXT};font-variant-numeric:tabular-nums">{_usd(a["close"])}</span></div>'
-        f'<div style="display:flex;align-items:center;flex-wrap:wrap;color:#9a998f;font-size:.8rem;margin-bottom:8px">'
+        f'<div style="display:flex;align-items:center;flex-wrap:wrap;color:#a6a18c;font-size:.8rem;margin-bottom:8px">'
         f'Last daily bar {a["as_of"]:%b %d}{_freshness(payload)}{tips.tip(FRESH_TIP, "l")}</div>'
         f'<div style="display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:99px;'
         f'border:1px solid {tone};color:{TEXT};font-size:.85rem;margin:0 0 14px">'
@@ -347,10 +357,10 @@ def _render_lookup(data_client):
                  EXIT_TIP),
             ]
             st.markdown("".join(
-                f'<div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;padding:9px 0;border-bottom:1px solid #2a2a28">'
+                f'<div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;padding:9px 0;border-bottom:1px solid #2b2814">'
                 f'<div style="flex:1 1 140px;min-width:0"><div style="display:flex;align-items:center;color:{TEXT};'
                 f'font-size:.88rem;font-weight:600">{k}{tips.tip(t, "l")}</div>'
-                f'<div style="color:#9a998f;font-size:.76rem">{n}</div></div>'
+                f'<div style="color:#a6a18c;font-size:.76rem">{n}</div></div>'
                 f'<div style="color:{TEXT};font-weight:700;font-variant-numeric:tabular-nums">{v}</div></div>'
                 for k, v, n, t in rows), unsafe_allow_html=True)
         with st.container(border=True):
@@ -359,10 +369,10 @@ def _render_lookup(data_client):
                         unsafe_allow_html=True)
             st.markdown("".join(
                 f'<div style="display:flex;align-items:flex-start;gap:10px;padding:5px 0;font-size:.85rem;color:{TEXT}">'
-                f'<span style="color:{"#0ca30c" if ok else LOSS};font-weight:700">{"✓" if ok else "✗"}</span>'
+                f'<span style="color:{"#2ee59d" if ok else LOSS};font-weight:700">{"✓" if ok else "✗"}</span>'
                 f'<span style="flex:1"><span style="display:inline-flex;align-items:center">{name}'
                 f'{tips.tip(CHECK_TIPS[name], "r") if name in CHECK_TIPS else ""}</span>'
-                f'<br><span style="color:#9a998f;font-size:.78rem">{detail}</span></span></div>'
+                f'<br><span style="color:#a6a18c;font-size:.78rem">{detail}</span></span></div>'
                 for name, ok, detail in a["checks"]), unsafe_allow_html=True)
 
     st.caption("TradotX's mechanical rules applied to one ticker: not a forecast or investment advice. Replay "
@@ -382,11 +392,11 @@ ODDS_DETAIL_TIP = ("**8 in 10 outcomes:** 80% of similar past periods ended betw
                    "about 30 is weak evidence.\n"
                    "**Any day:** how often this stock rose over this period on any day. If the card's % is close to "
                    "it, today's setup adds little.")
-RECENT_TIP = ("Click any column header to sort.\n**Tkr:** ticker, coloured by what the bot would do: grey waiting, "
-              "green buy, red exit signal, amber paused by market stress.\n**Buy lo / hi:** buy-in zone. **Tgt:** "
+RECENT_TIP = ("Click a ticker to reopen it; click any column header to sort.\n**Tkr:** ticker, coloured by what the bot would do: grey waiting, "
+              "green buy, red exit signal, amber paused by market stress.\n**Buy ≤:** top of the buy-in zone, the most the bot would pay (the full zone is on the ticker card). **Tgt:** "
               "sell target. **Stop:** stop-loss.\n**✓:** entry checks passed (green all, amber one short, red more).\n"
               "Each ticker is computed once per trading day and shown from the saved copy until the next market "
-              "open. Tap a ticker below to reopen it.")
+              "open. Click a ticker in the table to reopen it.")
 FRESH_TIP = ("Each ticker is computed **once per trading day** and saved. Searching it again shows the saved copy "
              "until the next market open, so prices here can lag the live quote during the day.")
 STATUS_TIP = ("What the swing bot would do with this stock today, by its own rules:\n"
@@ -396,13 +406,13 @@ STATUS_TIP = ("What the swing bot would do with this stock today, by its own rul
 TREND_TIP = ("**Uptrend:** bull regime and the 20-day average rose over the last 5 sessions. **Downtrend:** bear "
              "regime and falling. Anything else is **Sideways**.\nRegime: **bull** when price and the 20-day "
              "average are above the 50-day average, **bear** when both are below, **chop** in between.")
-CHANGE_TIP = ("Today's close vs the close 5 trading days ago (about a week). Blue = up, red = down. The line "
+CHANGE_TIP = ("Today's close vs the close 5 trading days ago (about a week). Green = up, red = down. The line "
               "underneath is the same over about a month (21 sessions).")
 RANGE_TIP = ("Lowest low and highest high of the last 5 sessions. Compare with today's price to see whether it "
              "sits near the top or bottom of the week.")
 MOVE_TIP = ("How far the price might normally swing in a week, either way: the average daily range (ATR) scaled "
             "to 5 days. It shows size, not direction. Bigger = more volatile; news can blow past it.")
-CHART_TIP = ("**Blue:** daily close. **Orange:** 20-day average. **Grey:** 50-day average.\nPrice above both "
+CHART_TIP = ("**Yellow:** daily close. **Orange:** 20-day average. **Grey:** 50-day average.\nPrice above both "
              "averages, with orange above grey, is an uptrend.\n**Shaded band:** the buy-in zone. "
              "**Dashed lines:** sell target (top) and stop-loss (bottom). Hover the chart for daily values.")
 LEVELS_TIP = ("The bracket order the bot would place if it bought today.\n**ATR** ({atr}, {pct:.1f}% of price) is "

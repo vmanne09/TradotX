@@ -17,7 +17,7 @@ from datetime import date
 
 from research import stats
 from research.momentum_replay import Params, run_variants
-from research.run import REPORTS, fmt_summary, md_table, pct, verdict
+from research.run import REPORTS, fmt_summary, md_table, verdict
 from research.stats import MODELS
 
 ATR_STOPS = dict(stop_mode="atr", stop_atr_mult=0.6, target_r=2.0, breakeven_r=1.0)

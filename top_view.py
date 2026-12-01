@@ -14,7 +14,7 @@ LISTS = {
     "steady": {"file": "top_odds.json", "title": "Steady Uptrend", "sub": "Liquid US stocks priced $10+"},
     "under5": {"file": "top_odds_under5.json", "title": "Under $5 Uptrend", "sub": "Stocks trading between $1 and $5"},
 }
-UP_C, DOWN_C, MUTED_C, TEXT_C = "#0ca30c", "#e66767", "#9a998f", "#f0efec"
+UP_C, DOWN_C, MUTED_C, TEXT_C = "#2ee59d", "#ff4d6d", "#a6a18c", "#f6f3e6"
 HORIZONS = ["1 week", "2 weeks", "1 month"]
 
 
@@ -40,11 +40,11 @@ def _verdict(m: dict) -> tuple[str, str, str]:
                 "the edge could be luck.", UP_C)
     if m.get("beats_average"):
         return ("Small edge, could be luck", "Beat the average stock in this list on unseen data, but the edge is "
-                "small enough that it could be luck. Treat it as a tilt, not a sure thing.", "#e0a400")
+                "small enough that it could be luck. Treat it as a tilt, not a sure thing.", "#ff9f1c")
     if h1.get("hit_lift", 0) > 0 and h1.get("big_loss", 1) < 0.3:
         return ("Steadier, not proven", f"On unseen data the picks rose a bit more often than the average stock in "
                 f"this list ({h1.get('hit_lift', 0) * 100:+.1f} points) and fell 5%+ less often, but gained less on "
-                "average, and the edge is small enough to be luck. Not a proven edge.", "#e0a400")
+                "average, and the edge is small enough to be luck. Not a proven edge.", "#ff9f1c")
     return ("No proven edge", "Did NOT beat simply owning the average stock in this list on unseen data. Shown "
             "for reference only.", DOWN_C)
 
@@ -123,7 +123,8 @@ def _render_picks(m: dict, key: str):
         if cols[0] in df.columns:
             colors = _odds_color(df, h)
             sty = sty.apply(lambda col, c=colors: [f"color:{x};font-weight:600" if x else "" for x in c], subset=cols)
-    st.dataframe(sty, hide_index=True, width="stretch", key=f"top_picks_{key}",
+    sty = sty.map(lambda v: tips.TICKER_STYLE, subset=["Ticker"])
+    st.dataframe(sty, hide_index=True, width="stretch", **tips.ticker_link(f"top_picks_{key}", df["Ticker"]),
                  column_config={"Ticker": st.column_config.TextColumn("Ticker", pinned=True)})
 
 
@@ -140,7 +141,7 @@ def _card(key: str, m: dict | None, is_open: bool) -> None:
         label, verdict_text, vc = _verdict(m)
         hit = h1.get("hit", 0)
         hc = UP_C if hit >= 0.5 else DOWN_C
-        chips = "".join(f'<span style="padding:2px 8px;border:1px solid #2a2a28;border-radius:99px;font-size:.75rem;'
+        chips = "".join(f'<span style="padding:2px 8px;border:1px solid #2b2814;border-radius:99px;font-size:.75rem;'
                         f'color:{TEXT_C}">{t["symbol"]}</span>' for t in m["top"][:5])
         spy_txt = f" · S&amp;P 500 fund {spy1['hit'] * 100:.0f}%" if spy1 else ""
         st.markdown(
@@ -207,8 +208,8 @@ def _render_list(key: str, m: dict):
             f'<i style="width:8px;height:8px;margin-top:6px;border-radius:99px;background:{vc};flex:none"></i>'
             f'<span><b>How these picks did on unseen data:</b> {verdict}</span></div>'
             + (f'<div style="display:flex;gap:8px;align-items:flex-start;padding:8px 12px;border-radius:10px;'
-               f'border:1px solid #3987e5;color:{TEXT_C};font-size:.83rem;margin:0 0 10px">'
-               f'<i style="width:8px;height:8px;margin-top:6px;border-radius:99px;background:#3987e5;flex:none"></i>'
+               f'border:1px solid #4cc9f0;color:{TEXT_C};font-size:.83rem;margin:0 0 10px">'
+               f'<i style="width:8px;height:8px;margin-top:6px;border-radius:99px;background:#4cc9f0;flex:none"></i>'
                f'<span><b>Highest odds of all:</b> an S&amp;P 500 index fund rose in {spy1["hit"] * 100:.0f}% of months '
                f'in the same period, against {h1.get("hit", 0) * 100:.0f}% for these picks, and fell 5%+ far less often. '
                'Owning many stocks at once beats picking any 10 for the odds of not losing.</span></div>'
@@ -221,14 +222,8 @@ def _render_list(key: str, m: dict):
         st.write("")
 
         _render_picks(m, key)
-        pick = st.pills("Open a pick in the lookup above", [t["symbol"] for t in m["top"]], key=f"top_pick_{key}")
-        # Apply a chip only when it changes, so a later typed search isn't overridden by an old chip.
-        if pick and pick != st.session_state.get("_top_pick_applied"):
-            st.session_state["_top_pick_applied"] = pick
-            st.session_state["lookup_symbol"] = pick
-            st.rerun()
         st.caption(f"Per period: how often this stock rose (up %) on days like today in its own 5-year history, and "
-                   f"its typical move on a ${pos:,.0f} position. Click a column header to sort. The first table is the "
+                   f"its typical move on a ${pos:,.0f} position. Click a ticker to open it in the lookup above; click a column header to sort. The first table is the "
                    "honest test of the ranking itself. Historical frequencies, not predictions or advice; past "
                    "results come from stocks still listed today, which flatters them.")
 

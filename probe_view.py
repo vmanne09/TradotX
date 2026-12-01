@@ -82,7 +82,7 @@ def render():
     elif all(used[s] >= config.PROBE_MAX_PER_DAY for s in probes.STRATEGIES):
         state, tone = "Both probes used today", pv.MUTED
     else:
-        state, tone = "Watching for a blocked setup to probe", "#e0a400"
+        state, tone = "Watching for a blocked setup to probe", "#ff9f1c"
 
     with st.container(border=True):
         st.markdown(
