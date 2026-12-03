@@ -578,8 +578,60 @@ def maybe_refresh_top_odds(market_open: bool):
                 log_bot_activity(f"{model['title']} list refreshed: {', '.join(t['symbol'] for t in model['top'])}")
         except Exception as exc:
             log_bot_activity(f"Top-10 ranking refresh failed (will retry tomorrow): {exc}")
+        try:
+            import weekly_watchlist  # reuses the 5-year prices the Top-10 run just cached
+            weekly_watchlist.build(log=log_bot_activity)
+        except Exception as exc:
+            log_bot_activity(f"Weekly watchlist build failed (will retry tomorrow): {exc}")
 
     job["thread"] = threading.Thread(target=work, name="top-odds", daemon=True)
+    job["thread"].start()
+
+
+LOOKUP_SNAPSHOT_JOB = {"done": None, "thread": None}
+
+
+def maybe_snapshot_lookups(clock):
+    """Re-assess every saved Ticker Lookup once per trading day between 9:45 and 10:00 ET, 15 minutes into the
+    session, so the Recent lookups table shows how each stock has opened (live IEX prices, volume by pace)."""
+    import threading
+    import lookup_cache
+    import lookup_engine
+    if not clock.is_open:
+        return
+    now_et = pd.Timestamp.now(tz="America/New_York")
+    if not (lookup_engine.SNAPSHOT_START <= now_et.time() < lookup_engine.SNAPSHOT_END):
+        return
+    today = now_et.date().isoformat()
+    job = LOOKUP_SNAPSHOT_JOB
+    if job["done"] == today or (job["thread"] and job["thread"].is_alive()):
+        return
+    job["done"] = today
+    next_open = getattr(clock, "next_open", None)
+
+    def work():
+        try:
+            import weekly_watchlist
+            weekly_watchlist.refresh_live(data_client, next_open, log=log_bot_activity)
+        except Exception as exc:
+            log_bot_activity(f"Weekly watchlist live refresh failed: {exc}")
+        rows = lookup_cache.recent(limit=lookup_engine.SNAPSHOT_LIMIT)
+        failed = []
+        for r in rows:
+            sym = r["symbol"]
+            try:
+                payload, err = lookup_engine.assess_symbol(data_client, sym, True, next_open)
+                if payload:
+                    lookup_cache.put(sym, payload, payload["fresh_until"], keep_search=True)
+                else:
+                    failed.append(sym)
+            except Exception:
+                failed.append(sym)
+            time.sleep(0.5)  # stay well under the data API's rate limit
+        msg = f"Morning lookup snapshot: re-assessed {len(rows) - len(failed)} of {len(rows)} saved tickers"
+        log_bot_activity(msg + (f" (failed: {', '.join(failed)})" if failed else ""))
+
+    job["thread"] = threading.Thread(target=work, name="lookup-snapshot", daemon=True)
     job["thread"].start()
 
 
@@ -764,6 +816,10 @@ if __name__ == "__main__":
             maybe_refresh_top_odds(clock.is_open)
         except Exception as exc:
             log_bot_activity(f"Top-10 refresh check failed: {exc}")
+        try:
+            maybe_snapshot_lookups(clock)
+        except Exception as exc:
+            log_bot_activity(f"Lookup snapshot check failed: {exc}")
         try:
             maybe_run_session_sim(clock.is_open)
         except Exception as exc:

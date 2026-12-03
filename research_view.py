@@ -9,20 +9,26 @@ from research import queue
 
 TONE = {"good": "#2ee59d", "warn": "#ff9f1c", "bad": pv.LOSS, "neutral": pv.MUTED}
 
-METHOD_TIP = ("**How every idea is tested, identically:** the ~800 most liquid US stocks, 5 years of daily "
-              "prices. On each rebalance day the idea picks its top 10 (or, for timing ideas, SPY or cash), buys at "
-              "the next day's close, holds for its holding period, then picks again. 0.2% cost per round trip. SPY "
-              "is bought and held over exactly the same periods.\n**No tuning:** rules are fixed in advance. The "
-              "older 60% of periods is development, the newest 40% is the holdout the verdict uses.\n"
-              "**Verdicts:** Beats SPY = the holdout edge's 90% range is above zero and development agreed. "
-              "Promising = positive but could be luck. Even Beats SPY only earns a paper test.")
-COLS_TIP = ("Click any column header to sort.\n**Idea / SPY per year:** compound yearly return of the idea on "
-            "the holdout vs SPY over the same periods.\n**Beat SPY:** share of holding periods the idea did better "
-            "than SPY.\n**Edge:** average return minus SPY's per holding period; **Edge low / high** is its 90% "
-            "range. If the range includes 0, the edge could be luck.\n**Dev edge:** the same figure on the older, development "
-            "periods; a big gap between the two means the edge isn't stable.")
-BIAS_TIP = ("**Survivorship bias:** the data only has stocks listed today. Companies that crashed and delisted are "
-            "missing, which flatters ideas that buy beaten-down stocks most. Read small edges as zero.")
+METHOD_TIP = (
+    "**How each idea is tested, the same way:** on the ~800 most traded US stocks over 5 years, the idea "
+    "picks its top 10 (or chooses between the S&P 500 and cash), holds them for its holding period, then "
+    "picks again, with trading costs included. Holding the S&P 500 (SPY) over the same periods is the bar "
+    "to beat.\n"
+    "**No cheating:** rules are fixed in advance, and the verdict uses only the newest 40% of the data, "
+    "which the idea was never tuned on.\n"
+    "**Verdicts:** **Beats SPY** = clearly better than the market. **Promising** = better, but could be "
+    "luck. **No edge** = no better than luck. Even a winner only earns a paper test.")
+COLS_TIP = (
+    "Click any column header to sort.\n"
+    "**Idea / SPY per year:** average yearly return of the idea vs the market.\n"
+    "**Beat SPY:** how often the idea did better than the market.\n"
+    "**Edge:** how much better (or worse) than the market per holding period. **Edge low / high** is its "
+    "likely range; if it includes 0, the edge could be luck.\n"
+    "**Dev edge:** the same on older data; a big gap between the two means the idea isn't reliable.")
+BIAS_TIP = (
+    "**A caution:** the history only includes companies that still exist. Ones that crashed and "
+    "disappeared are missing, which makes buy-the-dip ideas look better than they really were. Treat "
+    "small edges as zero.")
 
 
 def _pct(x, signed=True, digits=1):

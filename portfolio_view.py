@@ -420,35 +420,57 @@ def heatmap_chart(df: pd.DataFrame, columns: int = 8):
 
 # ============================== layout ==============================
 CARD_TIPS = {  # title prefix -> info-icon text
-    "Performance vs S&P 500": "Your account and SPY (an S&P 500 index fund) on one % scale, both starting at 0% at "
-                              "the left edge of the range. Above the cyan line = beating the market over this range.",
-    "Weekly risk governor": "**Profit lock:** once the week's gain reaches this, new entries pause to protect it.\n"
-                            "**Drawdown brake:** once the week's loss reaches this, new entries pause to stop the "
-                            "bleeding. Open positions keep their own stops either way. Resets each Monday.",
-    "Where the money is": "How the account splits between open positions and cash. Each colour is one position; "
-                          "the grey end is uninvested cash.",
-    "Open positions": "One bar per open position: unrealized gain (green) or loss (red) in dollars at the current "
-                      "price. Expand the table below for shares, entry and returns.",
-    "Top gainers": "The biggest % gainers today across ~6,000 US stocks that pass the momentum scanner's price and "
-                   "volume filters, ranked by today's change.",
-    "Swing watchlist": "Today's % change for each stock on the swing watchlist. Green up, red down; darker = bigger "
-                       "move.",
-    "Crypto · 24h": "24-hour % change for the crypto pairs the crypto bot watches. Crypto trades around the clock.",
-    "Crypto bot": "The crypto breakout bot's recent trades. Its stop-loss orders sit on Alpaca's servers, so they "
-                  "work even if this computer is off.",
-    "Momentum trades today": "Today's momentum orders and how fast they executed.\n**Quote age:** how old the price "
-                             "was when the bot decided. **Order ack:** how long Alpaca took to accept the order. "
-                             "**Slippage:** fill price vs decision price.",
-    "Account vs S&P 500": "The paper account's value against holding SPY over the same dates, both starting at 0%.",
-    "Scorecard by strategy": "Closed trades grouped by the agent that made them. **Edge vs SPY** = average return "
-                             "minus what SPY did over the same days; positive means the strategy beat simply "
-                             "holding the market. Click a column header to sort.",
-    "Steady Uptrend": "Picks the Steady Uptrend agent is holding, with cost, current value, stop and planned sell "
-                      "date.",
-    "Session simulator": "A what-if replay, no orders: after each close the day's 1-minute bars run through the "
-                         "momentum rules in four time windows, each with its own simulated $1,000.",
-    "Last ": "Each bar is what all four simulated sessions together would have made that day. Hover a bar for the "
-             "per-session split; the table below totals each session.",
+    "Performance vs S&P 500": (
+        "Your account (yellow) against the S&P 500 (blue): the 500 biggest US companies bundled together, "
+        "the \"average market\". Both start at 0% on the left.\n"
+        "**How to read it:** yellow above blue = you're beating the market over this period."),
+    "Weekly risk governor": (
+        "A weekly safety brake on new buys.\n"
+        "**Profit lock:** once the week is up this much, the bot stops buying to protect the gain.\n"
+        "**Drawdown brake:** once the week is down this much, it stops buying to limit the damage.\n"
+        "Stocks you already own keep their own safety exits. Resets every Monday."),
+    "Where the money is": (
+        "How your money is split. Each colour is one stock you own; the grey end is cash not invested "
+        "yet."),
+    "Open positions": (
+        "One bar per stock you own: how much you're up (green) or down (red) in dollars at today's price. "
+        "Open the table below for shares, buy price and % return."),
+    "Top gainers": (
+        "Today's biggest risers out of ~6,000 US stocks, after leaving out very cheap or barely traded "
+        "ones. This is the pool the Momentum strategy hunts in."),
+    "Swing watchlist": (
+        "Today's % move for each stock the Swing strategy watches. Green up, red down; darker = bigger "
+        "move."),
+    "Crypto · 24h": (
+        "How much each cryptocurrency the crypto bot watches moved in the last 24 hours. Crypto trades "
+        "around the clock, weekends included."),
+    "Crypto bot": (
+        "The crypto bot's recent trades. Its safety sell orders (stop-losses) wait on the broker's "
+        "servers, so they work even if this computer is off."),
+    "Momentum trades today": (
+        "Today's fast morning trades by the Momentum strategy, and how quickly they happened.\n"
+        "**Quote age:** how old the price was when the bot decided. **Order ack:** how long the broker "
+        "took to accept the order. **Slippage:** price actually paid vs the price the bot saw; small is "
+        "good."),
+    "Account vs S&P 500": (
+        "Your whole paper account against simply buying the S&P 500 (SPY) on the same day, both starting "
+        "at 0%. Above the market line = the bot is adding value."),
+    "Scorecard by strategy": (
+        "Finished trades grouped by the strategy that made them: which ones make money and which don't.\n"
+        "**Edge vs SPY:** the strategy's average return minus what the market did over the same days. "
+        "Positive = it beat just owning the market.\n"
+        "Click a column header to sort."),
+    "Steady Uptrend": (
+        "Stocks the Steady Uptrend strategy holds: calm, steadily rising stocks kept for about a month. "
+        "Shows what was paid, what they're worth now, the safety sell price (stop) and the planned sell "
+        "date."),
+    "Session simulator": (
+        "A what-if replay with no real orders. After each close, the day's minute-by-minute prices run "
+        "through the Momentum rules in four time slots, each with its own pretend $1,000. It shows which "
+        "part of the day the rules work best in."),
+    "Last ": (
+        "What the four simulated time slots made together each day. Hover a bar for the split; the table "
+        "below totals each slot."),
 }
 
 
@@ -533,15 +555,16 @@ def render(watchlist):
         # ---- stat tiles ----
         t = st.columns(4)
         t[0].metric("Today", f"{today_pl:+,.2f}", f"{(today_pl / last_close * 100) if last_close else 0:+.2f}%",
-                    border=True, help="Change in account value since yesterday's close, in dollars and percent.")
+                    border=True, help="How much the account gained or lost since yesterday's close.")
         t[1].metric("This week", f"{week_pl:+,.2f}", f"{(week_pl / week_start * 100) if week_start else 0:+.2f}%",
-                    border=True, help="Change since the start of the trading week. The weekly risk governor "
-                    "pauses new entries at its profit lock or drawdown brake.")
+                    border=True, help="Gain or loss since Monday. If the week hits its safety limits, the bot "
+                    "stops buying until next week (see Weekly risk governor).")
         t[2].metric("Unrealized", f"{unrealized:+,.2f}", f"{len(positions)} open", delta_color="off", border=True,
-                    help="Gain or loss on positions still open, if they were sold at the current price.")
+                    help="Gain or loss on stocks you still own, if you sold them at today's price. It isn't locked "
+                    "in until you sell.")
         t[3].metric("Buying power", f"${float(account.get('buying_power') or cash):,.2f}",
                     f"cash ${cash:,.0f}", delta_color="off", border=True,
-                    help="How much the account can spend on new orders right now.")
+                    help="Cash available to buy more stocks right now.")
 
         # ---- 2. performance vs SPY | governor + allocation ----
         left, right = st.columns([7, 3], gap="medium")

@@ -121,7 +121,16 @@ div[data-testid="stMetricValue"] {{ font-family:'{FONT_MONO}', monospace; font-s
 
 /* tabs: HUD strip with glowing active tab */
 div[data-baseweb="tab-list"] {{ gap:4px; border-bottom:1px solid {BORDER}; }}
-div[data-baseweb="tab-list"] {{ gap:0 !important; }}
+div[data-baseweb="tab-list"] {{ gap:0 !important; max-width:100%; overflow-x:auto; scrollbar-width:none; }}
+/* Narrow windows: the tab strip scrolls in place (Streamlit adds arrows), and hidden tooltip bubbles near the
+   right edge must not widen the page into a sideways scroll. */
+[data-testid="stMain"] {{ overflow-x:hidden; }}
+/* Script-only frames (tab jumps, scroll, tooltip edge fix) are 1px tall; collapse them so they leave no line. */
+[data-testid="stElementContainer"]:has(> iframe[srcdoc^="<script"]) {{
+  height:0 !important; min-height:0 !important; overflow:hidden; margin:0 !important; }}
+/* Quick guide pop-up: never taller than the window; scrolls inside instead of running off-screen. */
+[data-testid="stPopoverBody"] {{ max-height:min(65vh, calc(100vh - 280px)); overflow-y:auto;
+  max-width:min(440px, 92vw); }}
 button[data-baseweb="tab"] {{ font-family:'{FONT_DISPLAY}', sans-serif; font-weight:600; font-size:.64rem;
   letter-spacing:.05em; text-transform:uppercase; color:{MUTED}; padding:8px 9px; border-radius:8px 8px 0 0;
   white-space:nowrap; }}
@@ -171,6 +180,13 @@ div[data-testid="stAlert"] {{ background:{SURFACE_2}; border:1px solid {BORDER_H
   font-size:.8rem; color:{MUTED}; }}
 .tx-kv b {{ font-family:'{FONT_MONO}', monospace; font-weight:600; font-size:.74rem; color:{ACCENT}; letter-spacing:.04em; }}
 .tx-kv b.off {{ color:{LOSS}; }}
+/* Overview signals strip */
+.tx-kicker {{ display:flex; align-items:center; font-size:.68rem; letter-spacing:.08em; text-transform:uppercase;
+  color:{MUTED}; font-weight:600; }}
+.tx-sig {{ font-family:'{FONT_MONO}', monospace; font-size:1.5rem; font-weight:700; line-height:1.2;
+  display:flex; align-items:baseline; gap:8px; min-width:0; }}
+.tx-sig span {{ font-family:'{FONT_BODY}', sans-serif; font-size:.78rem; font-weight:500; color:{TEXT};
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }}
 @keyframes tx-pulse {{ 0%,100% {{ opacity:1; }} 50% {{ opacity:.35; }} }}
 .tx-live {{ display:inline-block; width:7px; height:7px; border-radius:99px; background:{GAIN}; box-shadow:0 0 8px {GAIN};
   animation:tx-pulse 1.6s ease-in-out infinite; margin-right:6px; vertical-align:middle; }}

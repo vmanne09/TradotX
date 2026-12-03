@@ -12,15 +12,17 @@ PASS_C = "#2ee59d"
 LONG = {short: name for name, short in movers.SHORT.items()}
 MIN_OPTS = {"Any": 0, "2 ✓": 2, "3 ✓": 3, "4 ✓": 4}
 
-INTRO_TIP = ("**Where the names come from:** Alpaca's top 50 gainers today plus the 100 most active stocks by "
-             "volume and by number of trades.\n**Filters:** price ${lo:g}–${hi:g}, up on the day, at least {vol} "
-             "shares traded.\n**Makes the list:** you choose. **Must pass** = checks that have to be ✓; "
-             "**At least** = how many of the 4 must be ✓ in total (default: Uptrend + 3 of 4). Changing the "
-             "filters re-filters the latest scan instantly. Most ticks sort first, then the busiest.\n"
-             "**Data:** split-adjusted, all-exchange daily bars, about 16 minutes delayed (free data plan). "
-             "Rescanned every {mins:g} minutes.")
-TICKS_TIP = ("Ticks in order: **RSI band** · **Volume** (RVOL above the regime's minimum) · **RSI up** (RSI rising "
-             "today) · **Uptrend** (price and 20-day average above the 50-day). Click any column header to sort; click again to reverse.")
+INTRO_TIP = (
+    "Cheap stocks (${lo:g}–${hi:g}) rising today with heavy trading: candidates for day trading.\n"
+    "**Where they come from:** today's top 50 gainers plus the 100 most traded stocks; each must be up on "
+    "the day with at least {vol} shares traded.\n"
+    "**Your filter:** **Must pass** = checks that have to be ✓; **At least** = how many of the 4 must be "
+    "✓. Default: Uptrend + 3 of 4. Best matches sort first.\n"
+    "**Data:** about 16 minutes delayed; rescanned every {mins:g} minutes.")
+TICKS_TIP = (
+    "The 4 buy checks, in order: **RSI band** (not overheated) · **Volume** (busier than normal) · **RSI "
+    "up** (turning up today) · **Uptrend** (in a longer-term climb). Click a ticker to open it; click a "
+    "header to sort.")
 RISK_NOTE = ("Display only, the bot doesn't trade this list. Low-priced movers are the riskiest corner of the market: in "
              "TradotX's spike study of 1,168 similar jumps, the median trade at the bot's levels lost about 9% and 60% "
              "hit the stop. Not investment advice.")

@@ -10,16 +10,19 @@ import tips
 
 ET = pv.ET
 
-INTRO_TIP = ("**What this is:** research idea Q1 traded for real on the paper account, exactly as backtested. "
-             "Each weekday evening the research run ranks the worst 5-day losers among liquid stocks still above "
-             "their 200-day average. The next afternoon after {after} ET the agent buys the top {n} "
-             "({frac:.0%} of the account, split evenly) and sells them all {hold} trading days later, then buys the "
-             "next basket.\n**No stop-loss**, because the backtest had none. The weekly risk governor still applies, "
-             "and new baskets pause if Q1's research edge turns negative.\n**How to judge it:** compare the live "
-             "edge per basket with the backtest's. One basket means nothing; 15–20 baskets (3–4 months) start to.")
-EDGE_TIP = ("**Live edge:** average basket return minus SPY's return over the same days, from the agent's own "
-            "fills. **Backtest:** Q1's held-out edge per 5-day period from the research queue. If live keeps "
-            "landing well below the backtest, the backtest was flattered (survivorship bias, fills, costs).")
+INTRO_TIP = (
+    "**What this is:** an experiment with pretend money: buy the stocks that fell the most this week and "
+    "bet they bounce back. Every weekday after {after} ET the bot buys the {n} biggest 5-day losers "
+    "({frac:.0%} of the account, split evenly; only heavily traded stocks still in a long-term uptrend) "
+    "and sells them all {hold} trading days later.\n"
+    "**No stop-loss**, to match how it was tested. The weekly safety brake still applies, and it pauses "
+    "if the research stops supporting it.\n"
+    "**How to judge it:** one basket means nothing; give it 15–20 baskets (3–4 months).")
+EDGE_TIP = (
+    "**Live edge:** how much each basket beat (or trailed) the S&P 500 over the same days, using the "
+    "bot's real trades.\n"
+    "**Backtest:** what the same idea did on past data. If live keeps landing well below it, the past "
+    "test was too optimistic.")
 
 
 def _money(x: float) -> str:

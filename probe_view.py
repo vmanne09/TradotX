@@ -12,19 +12,22 @@ import tips
 
 ET = pv.ET
 
-INTRO_TIP = ("**What probes are:** Swing is paused by the market-stress guard and Momentum by the EV filter, "
-             "because the evidence says their trades lose money right now. Probes test that with real paper "
-             "orders: when a setup passes every other rule, up to one per agent per day goes through anyway, "
-             "small and tagged.\n**Daily rules:** probes stop for the day at the goal or the loss cap. The weekly "
-             "risk governor still applies.\n**Read it as:** if probes keep losing, the block is right; if they "
-             "keep winning, the block may be too strict.")
-GOAL_TIP = ("P&L of probes opened today: realized on what was sold plus unrealized on what is still held. "
-            "No new probes once it reaches the goal or the loss cap; open probes still run to their own "
-            "stop or target.")
-EXPECTED_TIP = ("**Expected:** what the block predicted for that trade. For Momentum it's the EV model's average "
-                "return for that setup type (negative is why it was blocked). Swing's stress guard has no "
-                "numeric prediction.\n**Actual vs expected:** a persistent gap tells you the model or the guard "
-                "is miscalibrated.")
+INTRO_TIP = (
+    "**What probes are:** small test trades. Two strategies are on pause because the evidence says they "
+    "lose money right now (Swing while the market is shaky, Momentum when its setups score poorly). "
+    "Probes check whether that pause is right: at most one small trade per strategy per day still goes "
+    "through, tagged PROBE.\n"
+    "**Daily limit:** probes stop for the day at the goal or the loss cap.\n"
+    "**How to read it:** probes keep losing = the pause is right; probes keep winning = the pause may be "
+    "too strict.")
+GOAL_TIP = (
+    "Today's probe result: profit or loss on probes already sold plus those still held. Once it reaches "
+    "the goal or the loss cap, no new probes today; open ones still run to their own exits.")
+EXPECTED_TIP = (
+    "**Expected:** what the model predicted for this trade (a negative number is why it was paused). "
+    "Swing's shaky-market pause has no number.\n"
+    "**How to read it:** if actual results keep differing from expected, the model or the pause needs "
+    "adjusting.")
 
 
 def _money(x: float) -> str:
@@ -128,8 +131,8 @@ def render():
         cols[3].metric("Momentum: actual vs expected",
                        "—" if mom.empty else f"{mom['ret'].mean() * 100:+.2f}%",
                        None if mom.empty else f"expected {mom['expected_ret'].mean() * 100:+.2f}%",
-                       delta_color="off", border=True, help="Average return per momentum probe vs the EV "
-                       "model's prediction for the same setups.")
+                       delta_color="off", border=True, help="How Momentum probes actually did on average, "
+                       "vs what the model predicted for the same kind of trade.")
         view = table.sort_values("id", ascending=False).assign(
             Agent=lambda d: d["strategy"].map(probes.LABELS),
             exit=lambda d: pd.to_numeric(d["exit"], errors="coerce"),

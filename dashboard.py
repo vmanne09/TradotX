@@ -3,6 +3,8 @@ import pandas as pd
 import streamlit as st
 from datetime import datetime, timedelta
 
+import alerts
+import assessment
 import config
 import broker
 import engine
@@ -81,6 +83,43 @@ def fetch_scanned_market_data(symbols: list[str]):
         return {}
 
 
+GUIDE_MD = """
+**TradotX** is a robot that trades stocks with **pretend money** (a "paper" account), following fixed rules.
+Nothing here is real money or investment advice. Hover any **ⓘ** for a plain-English explanation.
+
+**Six words to know**
+- **Position:** a stock you own. **P&L:** profit and loss; *unrealized* = not sold yet.
+- **S&P 500 / SPY:** the 500 biggest US companies bundled together, the "average market" to beat.
+- **Trend:** which way the price has been heading (up, down, sideways).
+- **RSI:** a 0–100 gauge of recent push. Low = beaten down, high = overheated.
+- **RVOL:** how busy trading is vs normal. 2.0 = twice as busy.
+- **Stop-loss / target:** automatic sells that cap a loss / lock in a gain.
+
+**The robot's strategies** (each owns its own stocks)
+- **Swing:** buys healthy watchlist stocks after a small dip.
+- **Momentum:** chases fast movers 9:32–11:00 AM, sells all by 3:50 PM.
+- **Steady Uptrend:** holds up to 5 calm risers for about a month.
+- **Reversal (test):** buys 10 big weekly losers before the close, sells 5 days later.
+- **Crypto:** a small bot trading cryptocurrency around the clock.
+
+**What each tab answers**
+- **Overview:** How am I doing, and am I beating the market?
+- **Results:** Are the experiments working?
+- **Ticker Lookup:** Should I care about this one stock? Plus cheap movers and Top-10 lists.
+- **Action Desk:** Buy or sell by hand, with safety exits attached.
+- **Positions:** What do I own, and which strategy is earning its keep?
+- **Swing Scanner:** What is the watchlist doing today?
+- **Bot Logs:** What has the robot been doing, and why?
+
+**A simple daily routine**
+1. **Overview:** up or down today? Beating SPY?
+2. **Bot Logs:** anything paused or unusual?
+3. **Ticker Lookup** after 9:45 AM: how did your saved stocks open?
+4. **Positions:** which strategies are working?
+
+**Tip:** click a yellow ticker in any table to open it; click a column header to sort.
+"""
+
 # ---------------------------------------------------------
 # Top Bar & Navigation
 # ---------------------------------------------------------
@@ -89,9 +128,11 @@ with st.sidebar:
                 '<div class="tx-brand-sub">Quant command deck</div>', unsafe_allow_html=True)
     st.write("")
     if st.button("Refresh signals", icon=":material/refresh:", width="stretch", type="primary",
-                 help="Clears cached market data and reloads every panel."):
+                 help="Reloads every panel with fresh market data right now."):
         st.cache_data.clear()
         st.rerun()
+    with st.popover("New here? Quick guide", icon=":material/school:", width="stretch"):
+        st.markdown(GUIDE_MD)
 
     def _kv(label, value, ok=True, tip=""):
         return (f'<div class="tx-kv"><span style="display:inline-flex;align-items:center">{label}'
@@ -99,18 +140,21 @@ with st.sidebar:
 
     st.markdown(
         '<div class="tx-card-title" style="display:flex;align-items:center;margin:14px 0 6px">System</div>'
-        + _kv("Broker", config.BROKER.upper(), tip="Which brokerage the bot talks to.")
+        + _kv("Broker", config.BROKER.upper(), tip="The brokerage (the company that holds the account and places "
+              "trades) the bot uses.")
         + _kv("Account", "PAPER" if config.ALPACA_PAPER else "LIVE MONEY", config.ALPACA_PAPER,
-              "PAPER = simulated money on Alpaca's paper account. Nothing here touches real funds.")
+              "**PAPER** = pretend money for practice. Nothing here touches real funds.")
         + _kv("Order routing", "ON" if config.ENABLE_LIVE_TRADING else "OFF", config.ENABLE_LIVE_TRADING,
-              "ON = the bot submits orders to the (paper) account. OFF = it only logs what it would do.")
+              "**ON** = the bot actually places its (paper) trades. **OFF** = it only writes down what it would do.")
         + _kv("Regime filter", "ACTIVE" if config.ENABLE_REGIME_SWITCH else "OFF", config.ENABLE_REGIME_SWITCH,
-              "Adjusts entry rules to the market regime (bull, bear, chop) detected from price trends.")
+              "Makes the buy rules stricter or looser depending on the market's mood: rising (bull), falling "
+              "(bear) or sideways (chop).")
         + _kv("Max positions", str(config.MAX_OPEN_POSITIONS),
-              tip="Most swing positions the bot holds at once."),
+              tip="The most stocks the Swing strategy will own at the same time."),
         unsafe_allow_html=True)
     st.markdown(f'<div class="tx-status" style="margin-top:14px"><span class="tx-live"></span>'
                 f'Last sync {datetime.now().strftime("%H:%M:%S")}</div>', unsafe_allow_html=True)
+    st.iframe(tips.EDGE_JS, height=1)  # keeps info bubbles inside the window
 
 
 # ---------------------------------------------------------
@@ -162,6 +206,7 @@ bars_dict = fetch_scanned_market_data(TARGET_WATCHLIST)
 entry_suggestions = []
 exit_suggestions = []
 neutral_tape = []
+near_misses = []
 try:
     other_owned = uptrend.owned_symbols() | uptrend._momentum_symbols() | reversal.owned_symbols()
 except Exception:
@@ -232,21 +277,51 @@ for symbol in TARGET_WATCHLIST:
                     "rvol": rvol,
                     "regime": regime
                 })
+                # Near miss: every buy check passes but one. Shows what could become a setup next.
+                try:
+                    a = assessment.assess(bars_dict[symbol])
+                    failed = [(n, d) for n, ok, d in a.get("checks", []) if not ok] if a.get("ok") else []
+                    if len(failed) == 1:
+                        near_misses.append({"symbol": symbol, "price": current_price, "missing": failed[0][0],
+                                            "detail": failed[0][1], "zone_high": a["zone_high"],
+                                            "target": a["target"], "stop": a["stop"], "rr": a["reward_risk"],
+                                            "regime": regime})
+                except Exception:
+                    pass
     except Exception:
         continue
 
 # ---------------------------------------------------------
 # Tabs: Workflow Navigation
 # ---------------------------------------------------------
-tab_live, tab_results, tab_lookup, tab_action, tab_positions, tab_screener, tab_logs = st.tabs([
+attention = alerts.unseen()
+ACTION_LABEL = f":material/bolt: Action Desk ({len(entry_suggestions) + len(exit_suggestions)})"
+LOGS_LABEL = ":material/terminal: Bot Logs" + (f" · {len(attention)} ⚠" if attention else "")
+TAB_LABELS = [
     ":material/radar: Overview",
     ":material/science: Results",
     ":material/travel_explore: Ticker Lookup",
-    f":material/bolt: Action Desk ({len(entry_suggestions) + len(exit_suggestions)})",
+    ACTION_LABEL,
     f":material/account_balance_wallet: Positions ({len(pos_map)})",
-    f":material/filter_alt: Swing Scanner ({len(neutral_tape)})",
-    ":material/terminal: Bot Logs"
-])
+    LOGS_LABEL,
+]
+
+
+tab_live, tab_results, tab_lookup, tab_action, tab_positions, tab_logs = st.tabs(TAB_LABELS)
+
+# Jump to a tab when asked (Overview "Signals" card, ticker links on other tabs). Tabs switch in the browser
+# without a rerun, so the jump is a click on the tab button from a tiny same-origin script.
+_goto = st.session_state.pop("_goto_tab", None)
+if _goto:
+    with st.sidebar:
+        st.iframe(f"""<script>/* {datetime.now().timestamp()} */
+        setTimeout(function () {{
+          var d = window.parent.document, want = {_goto.upper()!r};
+          var b = Array.from(d.querySelectorAll('button[data-baseweb="tab"]'))
+                       .find(function (x) {{ return x.innerText.toUpperCase().indexOf(want) >= 0; }});
+          if (b && b.getAttribute('aria-selected') !== 'true') b.click();
+        }}, 250);
+        </script>""", height=1)
 
 
 def section_title(title: str, tip: str = "", note: str = ""):
@@ -260,22 +335,64 @@ def empty_state(text: str):
     st.markdown(f'<div class="tx-empty">{text}</div>', unsafe_allow_html=True)
 
 
-ACTION_TIP = ("Manual, human-in-the-loop trading on the swing watchlist.\n**Entry setups:** watchlist stocks that pass "
-              "the swing bot's entry rules right now (RSI band, volume participation, regime). The button sends a "
-              "bracket order: buy, plus a take-profit (TP) and stop-loss (SL) sized from volatility (ATR).\n**Exit "
-              "signals:** open positions that hit a stop or an exhaustion rule. Orders go to the **paper** account.")
-POSITIONS_TIP = ("Every stock position the account holds right now, straight from Alpaca. **Agent:** which "
-                 "strategy opened it and manages its exit. **Unrealized P&L** is the gain or loss if you sold at the "
-                 "current price. Click a column header to sort.")
-SCANNER_TIP = ("The swing watchlist with today's readings, for stocks that are **not** entry setups right now.\n"
-               "**RSI (14):** momentum on a 0–100 scale; below 30 is oversold, above 70 overbought. **RVOL:** today's "
-               "volume vs its 20-day average (1.0 = normal; yellow at 1.5+). **Regime:** the trend state the bot detects "
-               "(BULL / BEAR / CHOP). Click a column header to sort.")
-LOGS_TIP = ("The bot's own activity log, newest first: scans, orders, fills, pauses and errors. Use the filter to "
-            "find a ticker or a word such as ENTRY, PROBE or error.")
+SIGNALS_TIP = (
+    "What the Swing strategy sees on its watchlist right now.\n**Buy setups:** stocks passing every buy rule. "
+    "**Sell signals:** stocks you own that hit a sell rule. **Near misses:** stocks one check away from a buy, "
+    "the ones to watch.\nThe buy and sell buttons are on the **Action Desk**, so nothing can be ordered by "
+    "accident from this page.")
+NEAR_TIP = (
+    "Watchlist stocks that pass every buy check but one. They're the likeliest to turn into a buy setup soon.\n"
+    "**Missing:** the one check that fails, with today's reading. **Buy ≤ / Target / Stop / R:R:** the plan the "
+    "bot would use if it bought (R:R = how much it aims to win for each $1 it risks).\nVolume is often the missing "
+    "check early in the day, because the day's trading has only just started.")
+ACTION_TIP = (
+    "Trade by hand instead of waiting for the bot. Every order goes to the **paper** (pretend-money) "
+    "account.\n"
+    "**Entry setups:** watchlist stocks that pass every buy rule right now. The button buys with a safety "
+    "net already attached: an automatic sell at a profit target (TP) and at a loss limit, the stop-loss "
+    "(SL).\n"
+    "**Exit signals:** stocks you own that hit a sell rule. The button sells the whole position.")
+POSITIONS_TIP = (
+    "Every stock the account owns right now.\n"
+    "**Agent:** which bot strategy bought it; that strategy also decides when to sell.\n"
+    "**Unrealized P&L:** your gain (green) or loss (red) if you sold at today's price. It isn't locked in "
+    "until you sell.\n"
+    "Click a column header to sort.")
+LOGS_TIP = (
+    "The bot's diary, newest first: every scan, buy, sell, pause and error.\n"
+    "**⚠ counter** (on the tab): things worth a look from the last 7 days: errors, failed or blocked orders, the "
+    "bot restarting, and the weekly safety brake kicking in. **Needs attention** lists just those; **Mark as seen** "
+    "clears the counter.\n**Trades:** only buys, sells and fills. Search finds a ticker or a word such as "
+    "**PROBE** or **error**.")
 
 # --- TAB 0: LIVE PORTFOLIO ---
+def _goto_action():
+    st.session_state["_goto_tab"] = "Action Desk"
+
+
+def _names(rows, key="symbol", n=4):
+    names = [r[key] for r in rows[:n]]
+    return ", ".join(names) + (f" +{len(rows) - n}" if len(rows) > n else "")
+
+
 with tab_live:
+    # Signals at a glance; the buttons that place orders stay on the Action Desk, away from an auto-refreshing page.
+    with st.container(border=True):
+        sc = st.columns([1.3, 1.3, 1.3, 1.1], vertical_alignment="center")
+        sc[0].markdown(f'<div class="tx-kicker">Buy setups{tips.tip(SIGNALS_TIP, "l")}</div>'
+                       f'<div class="tx-sig" style="color:{theme.GAIN if entry_suggestions else theme.MUTED}">'
+                       f'{len(entry_suggestions)}<span>{_names(entry_suggestions) or "none right now"}</span></div>',
+                       unsafe_allow_html=True)
+        sc[1].markdown(f'<div class="tx-kicker">Sell signals</div>'
+                       f'<div class="tx-sig" style="color:{theme.LOSS if exit_suggestions else theme.MUTED}">'
+                       f'{len(exit_suggestions)}<span>{_names(exit_suggestions) or "none right now"}</span></div>',
+                       unsafe_allow_html=True)
+        sc[2].markdown(f'<div class="tx-kicker">Near misses</div>'
+                       f'<div class="tx-sig" style="color:{theme.WARN if near_misses else theme.MUTED}">'
+                       f'{len(near_misses)}<span>{_names(near_misses) or "none right now"}</span></div>',
+                       unsafe_allow_html=True)
+        sc[3].button("Action Desk", icon=":material/arrow_forward:", width="stretch", on_click=_goto_action,
+                     type="primary" if entry_suggestions or exit_suggestions else "secondary")
     portfolio_view.render(TARGET_WATCHLIST)
 
 # --- RESULTS: session simulator (what-if, no orders) ---
@@ -325,7 +442,9 @@ with tab_action:
                     disabled=btn_disabled,
                     width="stretch",
                     type="primary",
-                    help=("Max positions reached." if btn_disabled else "Sends a bracket order (entry + TP + SL) to the paper account."),
+                    help=("Already holding the most stocks allowed (see Max positions in the sidebar)." if btn_disabled
+                          else "Buys in the paper account with two automatic sells attached: one at the profit "
+                               "target (TP), one at the stop-loss (SL)."),
                 ):
                     try:
                         order = trading_broker.submit_entry_order(sym, s["price"], s["atr"], account_info, market_clock)
@@ -367,7 +486,7 @@ with tab_action:
                     st.warning(f"An exit order is already pending for {sym}.")
                 else:
                     if st.button(f"Close position ({x['qty']:g} {sym})", key=f"exit_btn_{sym}", icon=":material/close:",
-                                 width="stretch", help="Sends a market order to sell the whole position."):
+                                 width="stretch", help="Sells all your shares of this stock right away at the current price."):
                         try:
                             trading_broker.submit_exit_order(sym, x["signed_qty"], position_side=x["side"])
                             st.success(f"Exit order sent for {sym}!")
@@ -375,6 +494,22 @@ with tab_action:
                             st.rerun()
                         except Exception as e:
                             st.error(f"Failed to submit exit for {sym}: {e}")
+
+    st.write("")
+    with st.container(border=True):
+        section_title(f"Near misses ({len(near_misses)})", NEAR_TIP,
+                      "Watchlist stocks one check away from a buy setup. Click a ticker to open it in Ticker Lookup.")
+        if near_misses:
+            nm = pd.DataFrame([{"Ticker": r["symbol"], "Price": r["price"], "Missing": r["missing"],
+                                "Today": r["detail"], "Buy ≤": r["zone_high"], "Target": r["target"],
+                                "Stop": r["stop"], "R:R": r["rr"]} for r in near_misses])
+            price = "${:,.2f}"
+            st.dataframe(tips.sortable(nm, {"Price": price, "Buy ≤": price, "Target": price, "Stop": price,
+                                            "R:R": "{:.1f}"}, colors={"Missing": lambda v: theme.WARN})
+                         .map(lambda v: tips.TICKER_STYLE, subset=["Ticker"]),
+                         width="stretch", hide_index=True, **tips.ticker_link("near_table", nm["Ticker"]))
+        else:
+            empty_state("No watchlist stock is one check away from a buy right now.")
 
 # --- TAB 2: ACTIVE PORTFOLIO ---
 with tab_positions:
@@ -410,44 +545,48 @@ with tab_positions:
     section_title("Paper account results", "How the account and each strategy did against simply holding SPY.")
     results_view.render()
 
-# --- TAB 3: STRATEGY SCANNER ---
-with tab_screener:
-    with st.container(border=True):
-        section_title(f"Swing watchlist · technical grid ({len(neutral_tape)})", SCANNER_TIP,
-                      "Watchlist stocks that are not entry setups right now. Entry setups appear on the Action desk.")
-        if neutral_tape:
-            df_tape = pd.DataFrame(neutral_tape)
-            df_tape["Price"] = df_tape["price"].astype(float)
-            df_tape["RSI (14)"] = df_tape["rsi"].astype(float)
-            df_tape["RVOL"] = df_tape["rvol"].astype(float)
-            df_tape["Regime"] = df_tape["regime"].str.upper()
-            df_tape = df_tape[["symbol", "Price", "RSI (14)", "RVOL", "Regime"]].rename(columns={"symbol": "Ticker"})
-            regime_c = {"BULL": theme.GAIN, "BEAR": theme.LOSS}
-            st.dataframe(tips.sortable(df_tape, {"Price": "${:,.2f}", "RSI (14)": "{:.1f}", "RVOL": "{:.2f}"},
-                                       colors={"Regime": lambda v: regime_c.get(v, theme.MUTED),
-                                               "RVOL": lambda v: theme.ACCENT if v >= 1.5 else ""}),
-                         width="stretch", hide_index=True, height=min(36 * (len(df_tape) + 1) + 4, 720))
-        else:
-            empty_state("No watchlist data yet. It fills in once market data loads; every watchlist stock that "
-                        "isn't an entry setup is listed here.")
+# --- BOT LOGS ---
+def _mark_seen(up_to: int):
+    alerts.mark_seen(up_to)
+    st.session_state["log_view"] = "All"
 
-# --- TAB 4: BOT TELEMETRY LOGS ---
+
 with tab_logs:
     with st.container(border=True):
         section_title("Bot telemetry", LOGS_TIP, "Latest 200 entries from the background bot, newest first.")
         try:
             with sqlite3.connect(database.DB_NAME, timeout=10) as conn:
-                logs_df = pd.read_sql_query("SELECT timestamp, message FROM bot_logs ORDER BY id DESC LIMIT 200", conn)
+                logs_df = pd.read_sql_query("SELECT id, timestamp, message FROM bot_logs ORDER BY id DESC LIMIT 200", conn)
             if not logs_df.empty:
-                q = st.text_input("Filter logs", placeholder="Filter: ticker, ENTRY, PROBE, error…",
+                kinds = logs_df["message"].map(alerts.kind)
+                n_att = len(attention)
+                views = {f"Needs attention ({n_att})": "att", "Trades": "trade", "All": "all"}
+                default = next(iter(views)) if n_att else "All"
+                if st.session_state.get("log_view") not in views:
+                    st.session_state["log_view"] = default
+                f1, f2, f3 = st.columns([3, 3, 1.2], vertical_alignment="center")
+                view = views[f1.segmented_control("Show", list(views), key="log_view", label_visibility="collapsed")
+                             or "All"]
+                q = f2.text_input("Filter logs", placeholder="Search: ticker, ENTRY, PROBE, error…",
                                   label_visibility="collapsed", key="log_filter")
+                f3.button("Mark as seen", key="logs_seen", icon=":material/done_all:", width="stretch",
+                          disabled=not n_att, on_click=_mark_seen, args=(int(logs_df["id"].max()),),
+                          help="Clears the ⚠ counter on the tab. New problems will show up again.")
+                if view == "att":
+                    shown = (pd.DataFrame(attention) if attention else logs_df.iloc[0:0])[["timestamp", "message"]]
+                elif view == "trade":
+                    shown = logs_df[kinds == "trade"][["timestamp", "message"]]
+                else:
+                    shown = logs_df[["timestamp", "message"]]
                 if q:
-                    logs_df = logs_df[logs_df["message"].str.contains(q, case=False, regex=False, na=False)]
-                st.dataframe(logs_df, width="stretch", hide_index=True, height=520,
-                             column_config={"timestamp": st.column_config.TextColumn("Time", width="small"),
-                                            "message": st.column_config.TextColumn("Message", width="large")})
-                if q and logs_df.empty:
-                    st.caption(f"No log lines contain “{q}”.")
+                    shown = shown[shown["message"].str.contains(q, case=False, regex=False, na=False)]
+                if shown.empty:
+                    empty_state("Nothing needs your attention: no errors, blocked orders or restarts since you last "
+                                "marked the log as seen." if view == "att" else "No log lines match.")
+                else:
+                    st.dataframe(shown, width="stretch", hide_index=True, height=520,
+                                 column_config={"timestamp": st.column_config.TextColumn("Time", width="small"),
+                                                "message": st.column_config.TextColumn("Message", width="large")})
             else:
                 empty_state("No bot activity logged yet. Lines appear once the background bot is running.")
         except Exception as exc:

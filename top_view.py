@@ -2,6 +2,7 @@
 list. Reads models/top_odds*.json, written by `python -m research.top_odds` (the bot refreshes both
 once a day after the close)."""
 import json
+import time
 from pathlib import Path
 
 import streamlit as st
@@ -180,6 +181,55 @@ def render():
         _render_list(open_key, models[open_key])
 
 
+ANCHOR = "tx-top10"  # scroll target for the open list at the bottom of the Ticker Lookup tab
+
+
+def _pick_list():
+    key = st.session_state.get("top_pick_sel")
+    st.session_state["top_list"] = key
+    if key:
+        st.session_state[tips.SCROLL_FLAG] = time.time_ns()
+        st.session_state[tips.SCROLL_TARGET] = ANCHOR
+
+
+def render_picker():
+    """Compact side-column card: pick a Top-10 list; it opens at the bottom of the page and the page scrolls there."""
+    models = {k: load(k) for k in LISTS}
+    opts = [None] + [k for k in LISTS if models.get(k) and models[k].get("top")]
+
+    def label(k):
+        if k is None:
+            return "Choose a list…"
+        m = models[k]
+        hit = m["methods"][m["chosen"]]["holdout"].get("1 month", {}).get("hit", 0)
+        return f"{LISTS[k]['title']} · {hit * 100:.0f}% rose · {_verdict(m)[0]}"
+
+    if st.session_state.get("top_pick_sel") not in opts:
+        st.session_state["top_pick_sel"] = None
+    with st.container(border=True):
+        st.markdown(f'<div class="tx-card-title" style="display:flex;align-items:center">Top-10 lists'
+                    f'{tips.tip(LISTS_TIP, "r")}</div><div class="tx-card-note">Most likely to go up, rebuilt every '
+                    'evening</div>', unsafe_allow_html=True)
+        st.selectbox("Top-10 list", opts, format_func=label, key="top_pick_sel", on_change=_pick_list,
+                     label_visibility="collapsed")
+
+
+def _close_list():
+    st.session_state["top_list"] = None
+    st.session_state["top_pick_sel"] = None
+
+
+def render_open():
+    """The list chosen in the side picker, full width at the bottom of the page."""
+    key = st.session_state.get("top_list")
+    m = load(key) if key in LISTS else None
+    st.markdown(f'<div id="{ANCHOR}"></div>', unsafe_allow_html=True)
+    if not m or not m.get("top"):
+        return
+    _render_list(key, m)
+    st.button("Close list", key="top_close", icon=":material/close:", type="tertiary", on_click=_close_list)
+
+
 def _render_list(key: str, m: dict):
     meta = LISTS[key]
     with st.container(border=True):
@@ -229,20 +279,26 @@ def _render_list(key: str, m: dict):
 
 
 # ------------------------------------------------------------------ explanations behind the i icons
-LISTS_TIP = ("Two rankings rebuilt every evening after the close. Each was chosen and then tested on years of "
-             "past data it never saw. The badge on each card says whether its edge held up; **View list** shows "
-             "the ten names and the full test.")
-PICKS_TIP = ("**Backtest hit rate:** of the stocks this ranking put in its top 10 in the past (on data it hadn't "
-             "seen), this share were higher one month later.\nCompare it with the **average stock in this list** "
-             "underneath: the gap between the two is the ranking's real edge. The S&P 500 fund figure is the "
-             "easy alternative. **Fell 5%+** is how often a pick lost 5% or more.")
-TABLE_TIP = ("Click any column header to sort.\n**1-mo:** the stock's return over the past month.\n"
-             "**· up %:** like the odds cards above, how often this stock rose over that period on past days like "
-             "today. **· typical $:** its median move on a sample position. Green = both point up, red = both point "
-             "down, grey = they disagree (≈ 50/50).\nTap a ticker under the table to open it in the lookup.")
-BANNER_TIP = ("Click any column header to sort.\n**Holding:** how long each past pick was held.\n**Picks rose %:** "
-              "share of past top-10 picks that rose. **Avg stock rose %:** the same for every stock in this list, "
-              "the bar to beat. **SPY:** the S&P 500 fund over the same periods. **Edge:** picks minus average "
-              "stock, in points; positive means the ranking helped.\n**Picks avg on ${pos:,.0f}:** average gain or "
-              "loss on that position, with the list average and SPY alongside. **Fell 5%+:** share that fell 5% "
-              "or more.")
+LISTS_TIP = (
+    "Two lists of the 10 stocks most likely to rise, rebuilt every evening. Each ranking was tested on "
+    "years of past data it never saw. The badge says whether it actually beat the alternatives; **View "
+    "list** shows the ten stocks and the full test.")
+PICKS_TIP = (
+    "**How often past picks rose:** of the stocks this ranking chose in the past, this share were higher "
+    "a month later.\n"
+    "Compare with the **average stock in this list** below it: the gap is what the ranking really adds. "
+    "The **S&P 500 fund** is the easy alternative. **Fell 5%+** = how often a pick lost 5% or more.")
+TABLE_TIP = (
+    "Click a ticker to open it in the lookup; click a header to sort.\n"
+    "**1-mo:** the stock's move over the past month.\n"
+    "**· up %:** how often this stock rose over that period on past days like today. **· typical $:** its "
+    "usual move on a sample investment. Green = both point up, red = both down, grey = they disagree "
+    "(about 50/50).")
+BANNER_TIP = (
+    "How past top-10 picks actually did. Click a header to sort.\n"
+    "**Holding:** how long each pick was kept.\n"
+    "**Picks rose %:** share of picks that went up. **Avg stock rose %:** the same for any stock in the "
+    "list, the bar to beat. **SPY:** the S&P 500 over the same periods. **Edge:** picks minus average "
+    "stock; positive = the ranking helped.\n"
+    "**Picks avg on ${pos:,.0f}:** average gain or loss on that much money. **Fell 5%+:** share that "
+    "dropped 5% or more.")

@@ -46,15 +46,34 @@ class LookupCacheTests(unittest.TestCase):
         self.assertEqual(rows[0]["checks"], [["RSI in buy band", True], ["Volume participation", False]])
         self.assertEqual(lookup_cache.checks_glyphs(rows[0]["checks"]), "✓✗")
 
-    def test_next_refresh_uses_clock_or_next_weekday_open(self):
-        self.assertEqual(lookup_cache.next_refresh("2026-11-27T09:30:00-05:00"),
-                         datetime(2026, 11, 27, 14, 30, tzinfo=timezone.utc))
+    def test_next_refresh_is_the_next_945_snapshot(self):
+        wed_after_close = datetime(2026, 11, 25, 22, 0, tzinfo=timezone.utc)  # 17:00 ET
+        self.assertEqual(lookup_cache.next_refresh("2026-11-27T09:30:00-05:00", now=wed_after_close),
+                         datetime(2026, 11, 27, 14, 45, tzinfo=timezone.utc))  # Fri 9:45 ET (Thu holiday)
         fri_after_open = datetime(2026, 11, 27, 16, 0, tzinfo=timezone.utc)
         self.assertEqual(lookup_cache.next_refresh(None, now=fri_after_open),
-                         datetime(2026, 11, 30, 14, 30, tzinfo=timezone.utc))  # Monday 9:30 ET
+                         datetime(2026, 11, 30, 14, 45, tzinfo=timezone.utc))  # Monday 9:45 ET
         wed_pre_market = datetime(2026, 11, 25, 12, 0, tzinfo=timezone.utc)
         self.assertEqual(lookup_cache.next_refresh(None, now=wed_pre_market),
-                         datetime(2026, 11, 25, 14, 30, tzinfo=timezone.utc))
+                         datetime(2026, 11, 25, 14, 45, tzinfo=timezone.utc))
+        # Searched at 9:35 with the market open: goes stale at today's 9:45 snapshot, not tomorrow's.
+        wed_0935 = datetime(2026, 11, 25, 14, 35, tzinfo=timezone.utc)
+        self.assertEqual(lookup_cache.next_refresh("2026-11-27T09:30:00-05:00", is_open=True, now=wed_0935),
+                         datetime(2026, 11, 25, 14, 45, tzinfo=timezone.utc))
+        # Searched at 9:50, after the snapshot: good until the next session's 9:45.
+        wed_0950 = datetime(2026, 11, 25, 14, 50, tzinfo=timezone.utc)
+        self.assertEqual(lookup_cache.next_refresh("2026-11-27T09:30:00-05:00", is_open=True, now=wed_0950),
+                         datetime(2026, 11, 27, 14, 45, tzinfo=timezone.utc))
+
+    def test_snapshot_refresh_keeps_list_order(self):
+        until = self.now + timedelta(days=1)
+        lookup_cache.put("AAA", _payload(10), until, now=self.now)
+        lookup_cache.put("BBB", _payload(20), until, now=self.now + timedelta(minutes=1))
+        lookup_cache.put("AAA", _payload(11), until, now=self.now + timedelta(minutes=5), keep_search=True)
+        rows = lookup_cache.recent()
+        self.assertEqual([r["symbol"] for r in rows], ["BBB", "AAA"])  # AAA didn't jump to the top
+        self.assertEqual(rows[1]["close"], 11)
+        self.assertEqual(rows[1]["computed_at"], (self.now + timedelta(minutes=5)).isoformat())
 
     def test_short_price(self):
         self.assertEqual([lookup_cache.short_price(x) for x in (1234.5, 187.4, 42.46, 3.171)],

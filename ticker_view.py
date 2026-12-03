@@ -1,50 +1,23 @@
 """Ticker Lookup tab: search a symbol, see this week's trend and the bot's buy-in / sell-out levels."""
 import re
-from datetime import datetime, timedelta
 
 import altair as alt
 import pandas as pd
 import streamlit as st
-from alpaca.data.enums import Adjustment, DataFeed
-from alpaca.data.requests import StockBarsRequest
-from alpaca.data.timeframe import TimeFrame
 
-import assessment
 import config
-import indicators
 import lookup_cache
+import lookup_engine
 import movers_view
 import tips
 import top_view
+import watchlist_view
 from portfolio_view import GAIN, LOSS, MUTED, PORTFOLIO, TEXT, _clock, _finish
 
 SYMBOL_RE = re.compile(r"^[A-Z][A-Z.]{0,5}$")
 EMA20_C, EMA50_C = "#ff9f1c", "#6f6b5c"  # categorical slot 2, recessive gray
 UP_C, DOWN_C = "#2ee59d", LOSS  # bullish green, bearish red
 TONE = {"good": "#2ee59d", "warn": "#ff9f1c", "bad": LOSS, "neutral": MUTED}
-
-
-@st.cache_data(ttl=300, show_spinner=False)
-def _bars(_client, symbol: str) -> dict:
-    req = StockBarsRequest(symbol_or_symbols=[symbol, "SPY"], timeframe=TimeFrame.Day,
-                           start=datetime.now() - timedelta(days=200))
-    df = _client.get_stock_bars(req).df
-    out = {}
-    if df.empty:
-        return out
-    for sym in df.index.get_level_values("symbol").unique():
-        out[sym] = df.xs(sym, level="symbol").copy()
-    return out
-
-
-@st.cache_data(ttl=3600, show_spinner=False)
-def _long_history(_client, symbol: str) -> pd.DataFrame:
-    """5 years of split-adjusted daily bars (SIP is free once data is 15+ minutes old)."""
-    req = StockBarsRequest(symbol_or_symbols=symbol, timeframe=TimeFrame.Day, feed=DataFeed.SIP,
-                           adjustment=Adjustment.SPLIT, start=datetime.now() - timedelta(days=5 * 365 + 90),
-                           end=datetime.now() - timedelta(minutes=16))
-    df = _client.get_stock_bars(req).df
-    return df.xs(symbol, level="symbol").copy() if not df.empty else df
 
 
 LABEL = "font-size:.72rem;letter-spacing:.06em;text-transform:uppercase;color:#a6a18c;font-weight:600"
@@ -91,14 +64,6 @@ def _odds_card(h: dict, position_usd: float, align: str = "c") -> str:
             f'</div></div>')
 
 
-def _compute_odds(data_client, symbol: str) -> dict:
-    try:
-        hist = _long_history(data_client, symbol)
-    except Exception as exc:
-        return {"ok": False, "reason": f"couldn't load long history ({exc})."}
-    return assessment.forward_odds(hist)
-
-
 def _title(text: str, tip_text: str = "", note: str = "", align: str = "l") -> str:
     t = tips.tip(tip_text, align) if tip_text else ""
     return (f'<div class="tx-card-title" style="display:flex;align-items:center">{text}{t}</div>'
@@ -124,15 +89,6 @@ def _render_odds(o: dict, symbol: str):
         for i, (col, h) in enumerate(zip(cols, o["horizons"])):
             align = "l" if i == 0 else "r" if i == len(cols) - 1 else "c"
             col.markdown(_odds_card(h, pos, align), unsafe_allow_html=True)
-
-
-def _stressed(spy: pd.DataFrame | None) -> bool:
-    if spy is None or spy.empty:
-        return False
-    today = datetime.now().date()
-    closes = spy["close"]
-    closes = closes[closes.index.tz_convert("America/New_York").date < today]
-    return indicators.market_stress(closes)[0]
 
 
 def _usd(x: float) -> str:
@@ -182,13 +138,18 @@ def render(data_client):
     st.markdown('<div id="tx-lookup-top"></div>', unsafe_allow_html=True)
     main, side = st.columns([2.5, 1.5], gap="medium")
     with main:
-        _render_lookup(data_client)
+        shown = _render_lookup(data_client)
     with side:
         _render_recent()  # after the lookup, so a new search shows up in the list right away
+        if shown:
+            _render_checklist(*shown)
+        top_view.render_picker()
+    st.write("")
+    watchlist_view.render()
     st.write("")
     movers_view.render(data_client)
     st.write("")
-    top_view.render()
+    top_view.render_open()
     _scroll_to_lookup()
 
 
@@ -197,44 +158,41 @@ def _scroll_to_lookup():
     n = st.session_state.pop(tips.SCROLL_FLAG, None)
     if not n:
         return
+    target = st.session_state.pop(tips.SCROLL_TARGET, None) or ""
     # The iframe shares the app's origin, so it can scroll the parent page. `n` changes per click, so
-    # Streamlit re-mounts the frame and the script runs again.
+    # Streamlit re-mounts the frame and the script runs again. No target = the top (tab bar + lookup card).
     st.iframe(
         f"""<script>/* {n} */
         setTimeout(function () {{
-          var d = window.parent.document, m = d.querySelector('[data-testid="stMain"]');
-          if (m) m.scrollTo({{top: 0, behavior: "smooth"}});  // tab bar + lookup card
+          var d = window.parent.document, m = d.querySelector('[data-testid="stMain"]'), t = "{target}";
+          var el = t && d.getElementById(t);
+          if (el) el.scrollIntoView({{behavior: "smooth", block: "start"}});
+          else if (m) m.scrollTo({{top: 0, behavior: "smooth"}});
           else {{ var a = d.getElementById("tx-lookup-top"); if (a) a.scrollIntoView({{behavior: "smooth"}}); }}
-        }}, 250);
+        }}, 350);
         </script>""", height=1)
 
 
-def _next_open():
+def _clock_state() -> tuple[bool, object]:
+    """(market is open, next open) from Alpaca's clock; (False, None) if it can't be reached."""
     try:
-        return _clock().get("next_open")
+        c = _clock()
+        return bool(c.get("is_open")), c.get("next_open")
     except Exception:
-        return None
+        return False, None
 
 
-def _lookup(data_client, symbol: str):
-    """(payload, error). Served from the once-per-trading-day cache when possible."""
-    hit = lookup_cache.get(symbol)
+def _lookup(data_client, symbol: str, force: bool = False):
+    """(payload, error). Saved lookups are reused until the next 9:45 ET snapshot; a ticker that isn't saved
+    (or a Re-assess click) is assessed as of now, with live prices while the market is open."""
+    hit = None if force else lookup_cache.get(symbol)
     if hit is not None:
         return hit, None
-    try:
-        data = _bars(data_client, symbol)
-    except Exception as exc:
-        return None, f"Couldn't load {symbol}: {exc}"
-    if symbol not in data:
-        return None, f"No daily data for {symbol}. Check the symbol."
-    a = assessment.assess(data[symbol], market_stressed=_stressed(data.get("SPY")))
-    if not a["ok"]:
-        return None, f"{symbol}: {a['reason']}"
-    fresh_until = lookup_cache.next_refresh(_next_open())
-    payload = {"a": a, "odds": _compute_odds(data_client, symbol), "fresh_until": fresh_until,
-               "computed_at": datetime.now().astimezone()}
-    lookup_cache.put(symbol, payload, fresh_until)
-    return payload, None
+    is_open, next_open = _clock_state()
+    payload, err = lookup_engine.assess_symbol(data_client, symbol, is_open, next_open)
+    if payload:
+        lookup_cache.put(symbol, payload, payload["fresh_until"])
+    return payload, err
 
 
 def _recent_df(rows: list[dict]) -> pd.DataFrame:
@@ -258,7 +216,7 @@ def _render_recent_table(rows: list[dict]):
 def _render_recent():
     rows = lookup_cache.recent()
     with st.container(border=True):
-        st.markdown(_title("Recent lookups", RECENT_TIP, "Saved once per trading day", align="r"),
+        st.markdown(_title("Recent lookups", RECENT_TIP, "Re-assessed 9:45–10:00 ET each trading day", align="r"),
                     unsafe_allow_html=True)
         if not rows:
             st.markdown('<div class="tx-empty">Tickers you assess appear here.</div>', unsafe_allow_html=True)
@@ -267,13 +225,22 @@ def _render_recent():
 
 
 def _freshness(payload: dict) -> str:
-    """' · computed Nov 25 10:02 · refreshes Wed 9:30 ET' for cached lookups."""
+    """' · live prices 10:02 ET · next refresh Thu 09:45 ET' (or 'computed ...' outside market hours)."""
     try:
-        made = pd.Timestamp(payload["computed_at"]).tz_convert("America/New_York")
         nxt = pd.Timestamp(payload["fresh_until"]).tz_convert("America/New_York")
-        return f" · computed {made:%b %d %H:%M} · refreshes {nxt:%a %H:%M} ET"
+        if payload.get("live") and payload.get("price_time") is not None:
+            t = pd.Timestamp(payload["price_time"]).tz_convert("America/New_York")
+            head = f" · live prices {t:%b %d %H:%M} ET"
+        else:
+            made = pd.Timestamp(payload["computed_at"]).tz_convert("America/New_York")
+            head = f" · computed {made:%b %d %H:%M} ET"
+        return f"{head} · next refresh {nxt:%a %H:%M} ET"
     except Exception:
         return ""
+
+
+def _reassess(symbol: str):
+    st.session_state["_reassess"] = symbol
 
 
 def _render_lookup(data_client):
@@ -293,8 +260,9 @@ def _render_lookup(data_client):
         st.warning(f"“{symbol}” doesn't look like a US stock ticker.")
         return
 
-    with st.spinner(f"Loading {symbol}…"):
-        payload, err = _lookup(data_client, symbol)
+    force = st.session_state.pop("_reassess", None) == symbol
+    with st.spinner(f"Assessing {symbol}…"):
+        payload, err = _lookup(data_client, symbol, force=force)
     if err:
         st.warning(err)
         return
@@ -312,6 +280,10 @@ def _render_lookup(data_client):
         f'<i style="width:8px;height:8px;border-radius:99px;background:{tone};display:inline-block"></i>{a["status"]}'
         f'{tips.tip(STATUS_TIP, "l")}</div>',
         unsafe_allow_html=True)
+    st.button("Re-assess now", key="reassess_btn", icon=":material/refresh:", type="tertiary",
+              on_click=_reassess, args=(symbol,),
+              help="Recompute this ticker as of this moment (live prices while the market is open) instead of "
+                   "showing the saved 9:45 ET snapshot.")
 
     wk_color = GAIN if a["week_change"] >= 0 else LOSS
     cols = st.columns(4)
@@ -363,81 +335,118 @@ def _render_lookup(data_client):
                 f'<div style="color:#a6a18c;font-size:.76rem">{n}</div></div>'
                 f'<div style="color:{TEXT};font-weight:700;font-variant-numeric:tabular-nums">{v}</div></div>'
                 for k, v, n, t in rows), unsafe_allow_html=True)
-        with st.container(border=True):
-            passed = sum(1 for _, ok, _ in a["checks"] if ok)
-            st.markdown(_title("Entry checklist", CHECKLIST_TIP, f"{passed} of {len(a['checks'])} passed", align="r"),
-                        unsafe_allow_html=True)
-            st.markdown("".join(
-                f'<div style="display:flex;align-items:flex-start;gap:10px;padding:5px 0;font-size:.85rem;color:{TEXT}">'
-                f'<span style="color:{"#2ee59d" if ok else LOSS};font-weight:700">{"✓" if ok else "✗"}</span>'
-                f'<span style="flex:1"><span style="display:inline-flex;align-items:center">{name}'
-                f'{tips.tip(CHECK_TIPS[name], "r") if name in CHECK_TIPS else ""}</span>'
-                f'<br><span style="color:#a6a18c;font-size:.78rem">{detail}</span></span></div>'
-                for name, ok, detail in a["checks"]), unsafe_allow_html=True)
 
     st.caption("TradotX's mechanical rules applied to one ticker: not a forecast or investment advice. Replay "
                "tests found no proven edge for the swing rules (about +$0.10 a trade over 2 years).")
+    return symbol, a
+
+
+def _render_checklist(symbol: str, a: dict):
+    """Entry checklist for the open lookup; lives in the side column under Recent lookups."""
+    with st.container(border=True):
+        passed = sum(1 for _, ok, _ in a["checks"] if ok)
+        st.markdown(_title(f"Entry checklist · {symbol}", CHECKLIST_TIP,
+                           f"{passed} of {len(a['checks'])} passed", align="r"), unsafe_allow_html=True)
+        st.markdown("".join(
+            f'<div style="display:flex;align-items:flex-start;gap:10px;padding:5px 0;font-size:.85rem;color:{TEXT}">'
+            f'<span style="color:{"#2ee59d" if ok else LOSS};font-weight:700">{"✓" if ok else "✗"}</span>'
+            f'<span style="flex:1"><span style="display:inline-flex;align-items:center">{name}'
+            f'{tips.tip(CHECK_TIPS[name], "r") if name in CHECK_TIPS else ""}</span>'
+            f'<br><span style="color:#a6a18c;font-size:.78rem">{detail}</span></span></div>'
+            for name, ok, detail in a["checks"]), unsafe_allow_html=True)
 
 
 # ------------------------------------------------------------------ explanations behind the i icons
-ODDS_PCT_TIP = ("Out of every 100 past days that looked like today, this many ended **higher** (or lower) after "
-                "this period.\n50% is a coin flip, 55% a slight lean, 65%+ a strong lean.\n"
-                "Card colour: green leans up, red leans down, grey when the odds and the typical $ move disagree.")
-ODDS_USD_TIP = ("The **middle (median)** price change after this period on those similar days: half did better, "
-                "half worse. The line below scales it to a sample position. Not a promise.")
-ODDS_DETAIL_TIP = ("**8 in 10 outcomes:** 80% of similar past periods ended between these two prices; 1 in 10 "
-                   "ended below the low figure and 1 in 10 above the high one.\n"
-                   "**Similar days:** how many past days matched today. Neighbouring days overlap (a 1-month window "
-                   "shares most days with the next), so the independent count is the honest sample size; under "
-                   "about 30 is weak evidence.\n"
-                   "**Any day:** how often this stock rose over this period on any day. If the card's % is close to "
-                   "it, today's setup adds little.")
-RECENT_TIP = ("Click a ticker to reopen it; click any column header to sort.\n**Tkr:** ticker, coloured by what the bot would do: grey waiting, "
-              "green buy, red exit signal, amber paused by market stress.\n**Buy ≤:** top of the buy-in zone, the most the bot would pay (the full zone is on the ticker card). **Tgt:** "
-              "sell target. **Stop:** stop-loss.\n**✓:** entry checks passed (green all, amber one short, red more).\n"
-              "Each ticker is computed once per trading day and shown from the saved copy until the next market "
-              "open. Click a ticker in the table to reopen it.")
-FRESH_TIP = ("Each ticker is computed **once per trading day** and saved. Searching it again shows the saved copy "
-             "until the next market open, so prices here can lag the live quote during the day.")
-STATUS_TIP = ("What the swing bot would do with this stock today, by its own rules:\n"
-              "**Waiting:** not every entry check passes yet.\n**Would buy:** every check passes.\n"
-              "**Exit signal:** its sell rules fire; only matters if you already own it.\n"
-              "**Paused:** setup met, but new buys are blocked while the market is under stress.")
-TREND_TIP = ("**Uptrend:** bull regime and the 20-day average rose over the last 5 sessions. **Downtrend:** bear "
-             "regime and falling. Anything else is **Sideways**.\nRegime: **bull** when price and the 20-day "
-             "average are above the 50-day average, **bear** when both are below, **chop** in between.")
-CHANGE_TIP = ("Today's close vs the close 5 trading days ago (about a week). Green = up, red = down. The line "
-              "underneath is the same over about a month (21 sessions).")
-RANGE_TIP = ("Lowest low and highest high of the last 5 sessions. Compare with today's price to see whether it "
-             "sits near the top or bottom of the week.")
-MOVE_TIP = ("How far the price might normally swing in a week, either way: the average daily range (ATR) scaled "
-            "to 5 days. It shows size, not direction. Bigger = more volatile; news can blow past it.")
-CHART_TIP = ("**Yellow:** daily close. **Orange:** 20-day average. **Grey:** 50-day average.\nPrice above both "
-             "averages, with orange above grey, is an uptrend.\n**Shaded band:** the buy-in zone. "
-             "**Dashed lines:** sell target (top) and stop-loss (bottom). Hover the chart for daily values.")
-LEVELS_TIP = ("The bracket order the bot would place if it bought today.\n**ATR** ({atr}, {pct:.1f}% of price) is "
-              "the stock's average daily range. Every level is a multiple of it, so levels sit further away on "
-              "stocks that normally move more.")
-ZONE_TIP = ("The price range the bot is willing to pay: a pullback toward the 20-day average, never more than one "
-            "ATR below today's price. Above it is chasing. If the price is under the 20-day average, the bot waits "
-            "for it to get back above.")
-TARGET_TIP = ("Take-profit price: the middle of the buy-in zone plus {m:g}× ATR. The % and $ figures are the gain "
-              "if it's reached, on a sample position.")
-STOP_TIP = ("Where the bot sells to cap the loss: the middle of the buy-in zone minus {m:g}× ATR. The % and $ "
-            "figures are the loss if it's hit. An overnight gap can fill below this price.")
-RR_TIP = ("Distance to the target ÷ distance to the stop. {rr:.1f} : 1 means each $1 risked aims to make "
-          "${rr:.2f}.\nTo break even, only about **{be:.0f}% of trades** need to reach the target before the stop. "
-          "A good ratio doesn't make the target likely.")
-EXIT_TIP = ("The bot may sell before the target or stop: when RSI climbs this high (stretched), when volume dries "
-            "up, or when the price closes below the 20-day average.")
-CHECKLIST_TIP = ("Every check must pass (✓) before the bot buys. Each ✗ shows what is still missing; the grey line "
-                 "under it gives today's value and what the rule needs.")
+ODDS_PCT_TIP = (
+    "Out of every 100 past days that looked like today, this many ended **higher** (or **lower**) after "
+    "this period.\n"
+    "50% is a coin flip, 55% a slight lean, 65%+ a strong lean.\n"
+    "Card colour: green leans up, red leans down, grey when the signals disagree.")
+ODDS_USD_TIP = (
+    "The typical (middle) price change after this period on those similar days: half did better, half "
+    "worse. The line below shows it on a sample investment. Not a promise.")
+ODDS_DETAIL_TIP = (
+    "**8 in 10 outcomes:** 8 out of 10 similar past periods ended between these two prices.\n"
+    "**Similar days:** how many past days matched today. The \"independent\" count is the honest sample "
+    "size; under about 30 is weak evidence.\n"
+    "**Any day:** how often this stock rose over this period on any day at all. If the card's % is close "
+    "to it, today's setup adds little.")
+RECENT_TIP = (
+    "Stocks you've looked up recently. Click a ticker to reopen it; click a column header to sort.\n"
+    "**Tkr colour:** what the bot would do: grey waiting, green buy, red sell signal, amber paused (shaky "
+    "market).\n"
+    "**Buy ≤:** the most the bot would pay. **Tgt:** where it would take profit. **Stop:** where it would "
+    "cut the loss.\n"
+    "**✓:** how many of the 4 buy checks pass (green all, amber one short, red more).\n"
+    "**Every morning 9:45–10:00 ET** the bot re-checks every stock here with live prices.")
+FRESH_TIP = (
+    "**When it's checked:** saved stocks are re-checked every trading day between **9:45 and 10:00 ET**, "
+    "15 minutes after the market opens. A new ticker you search is checked **right then**; **Re-assess "
+    "now** does the same for a saved one.\n"
+    "**Live prices** during market hours come from one exchange (IEX) in real time; full-market data is "
+    "15 minutes late on the free plan.\n"
+    "**Volume** is compared with what's normal by the same time of day, so early-morning readings stay "
+    "fair.")
+STATUS_TIP = (
+    "What the bot would do with this stock today, by its own rules:\n"
+    "**Waiting:** not every buy check passes yet.\n"
+    "**Would buy:** every check passes.\n"
+    "**Exit signal:** its sell rules fire; only matters if you already own it.\n"
+    "**Paused:** it would buy, but buying is on hold while the whole market is shaky.")
+TREND_TIP = (
+    "Which way the price has been heading.\n"
+    "**Uptrend:** rising; the price is above its longer-term average and the 20-day average went up this "
+    "week. **Downtrend:** falling. **Sideways:** no clear direction.\n"
+    "**Regime** (the stock's mood): **bull** = price and 20-day average above the 50-day average, "
+    "**bear** = both below, **chop** = in between.")
+CHANGE_TIP = (
+    "How much the price moved over the last 5 trading days (about a week). Green = up, red = down. The "
+    "line underneath is the same over about a month.")
+RANGE_TIP = (
+    "The lowest and highest price of the last 5 trading days. Compare with today's price to see whether "
+    "it's near the top or bottom of the week.")
+MOVE_TIP = (
+    "How far the price normally swings in a week, up or down (from its average daily range, called ATR). "
+    "It shows size, not direction: bigger = more jumpy. News can blow past it.")
+CHART_TIP = (
+    "**Yellow:** daily closing price. **Orange:** 20-day average. **Grey:** 50-day average (the "
+    "longer-term trend).\n"
+    "Price above both lines, with orange above grey, = uptrend.\n"
+    "**Shaded band:** where the bot would buy. **Dashed lines:** profit target (top) and stop-loss "
+    "(bottom). Hover for daily values.")
+LEVELS_TIP = (
+    "The plan the bot would follow if it bought today: where to buy, where to take profit, where to cut "
+    "the loss.\n"
+    "**ATR** ({atr}, {pct:.1f}% of the price) is how much this stock typically moves in a day. The levels "
+    "are spaced by it, so jumpy stocks get wider levels.")
+ZONE_TIP = (
+    "The price range the bot is willing to pay: a small dip toward the 20-day average. Paying more is "
+    "chasing. If the price is below the 20-day average, the bot waits for it to climb back.")
+TARGET_TIP = (
+    "Take-profit: the bot sells here to lock in the gain (middle of the buy zone + {m:g}× ATR). The % and "
+    "$ show the gain on a sample investment.")
+STOP_TIP = (
+    "Stop-loss: the bot sells here to cap the loss (middle of the buy zone − {m:g}× ATR). The % and $ "
+    "show the loss on a sample investment. A big overnight drop can sell below it.")
+RR_TIP = (
+    "How much you aim to win for each $1 you risk: {rr:.1f} : 1 means risking $1 to make ${rr:.2f}.\n"
+    "You'd break even if only about **{be:.0f}% of trades** hit the target before the stop. A good ratio "
+    "doesn't make the target likely.")
+EXIT_TIP = (
+    "The bot may sell before the target or stop: when the stock looks overheated (RSI this high), when "
+    "trading dries up, or when the price closes below its 20-day average.")
+CHECKLIST_TIP = (
+    "The 4 tests a stock must pass (✓) before the bot buys. Each ✗ shows what's missing; the grey line "
+    "gives today's reading and what the rule needs.")
 CHECK_TIPS = {
-    "RSI in buy band": ("RSI (0–100) measures recent momentum. The bot buys only inside this band: low enough that "
-                        "the stock isn't overheated, high enough to show strength. The band shifts with the regime."),
-    "Volume participation": ("RVOL = today's volume ÷ its usual volume. Above the threshold means real buying "
-                             "interest is behind the move, not a thin drift."),
-    "RSI turning up": ("RSI must be rising today, so the bot buys as momentum turns up rather than while it is "
-                       "still falling."),
-    "Uptrend": "Price and the 20-day average must both be above the 50-day average.",
+    "RSI in buy band": (
+        "RSI is a 0–100 gauge of recent push. The bot buys only inside this band: not overheated, but "
+        "showing some strength. The band shifts with the stock's mood (regime)."),
+    "Volume participation": (
+        "Is enough trading happening? RVOL compares today's volume with normal (1.0 = normal). Above the "
+        "bar means real buyers are behind the move."),
+    "RSI turning up": ("RSI must be rising today, so the bot buys as the stock turns up, not while it's still sliding."),
+    "Uptrend": (
+        "The price and its 20-day average must both be above the 50-day average: the stock is in a "
+        "longer-term climb."),
 }
