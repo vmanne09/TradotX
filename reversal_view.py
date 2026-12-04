@@ -85,7 +85,7 @@ def render():
             st.markdown(f'<div style="font-size:13px;color:{pv.TEXT};margin:6px 0 2px">Current basket</div>',
                         unsafe_allow_html=True)
             st.dataframe(
-                         tips.as_text(cur[["symbol", "r5", "status", "cost", "value_now", "ret", "exit_due"]]
+                         tips.sortable(cur[["symbol", "r5", "status", "cost", "value_now", "ret", "exit_due"]]
                          .assign(r5=lambda d: d["r5"] * 100, ret=lambda d: d["ret"] * 100)
                          .rename(columns={"symbol": "Symbol", "r5": "5-day drop at pick %", "status": "Status",
                                           "cost": "Cost", "value_now": "Value now", "ret": "Return %", "exit_due": "Sell on"}), {"5-day drop at pick %": "{:+.1f}", "Cost": "${:,.2f}", "Value now": "${:,.2f}",
@@ -99,7 +99,7 @@ def render():
             st.markdown(f'<div style="display:flex;align-items:center;font-size:13px;color:{pv.TEXT};margin:6px 0 2px">'
                         f'Finished baskets{tips.tip(EDGE_TIP, "l")}</div>', unsafe_allow_html=True)
             st.dataframe(
-                         tips.as_text(done.sort_values("basket", ascending=False)
+                         tips.sortable(done.sort_values("basket", ascending=False)
                          .assign(ret=lambda d: d["ret"] * 100, spy=lambda d: d["spy"] * 100, edge=lambda d: d["edge"] * 100)
                          [["basket", "sell_on", "names", "cost", "pnl", "ret", "spy", "edge"]]
                          .rename(columns={"basket": "Bought", "sell_on": "Sold", "names": "Names", "cost": "Cost",

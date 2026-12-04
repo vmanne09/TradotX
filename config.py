@@ -6,16 +6,12 @@ load_dotenv()
 
 API_KEY = os.getenv("ALPACA_API_KEY")
 SECRET_KEY = os.getenv("ALPACA_SECRET_KEY")
-BASE_URL = os.getenv("ALPACA_BASE_URL", "https://paper-api.alpaca.markets")
 
 DATA_API_KEY = os.getenv("TRADOTX_DATA_API_KEY", API_KEY)
 DATA_SECRET_KEY = os.getenv("TRADOTX_DATA_SECRET_KEY", SECRET_KEY)
 
 if not DATA_API_KEY or not DATA_SECRET_KEY:
     raise ValueError("[CRITICAL] Missing market data API credentials. Configure TRADOTX_DATA_API_KEY/TRADOTX_DATA_SECRET_KEY or Alpaca keys.")
-
-# Optional Portfolio Mode feature switch (False = absolute autopilot)
-APPROVAL_REQUIRED = False
 
 # Broker routing: alpaca | robinhood
 BROKER = os.getenv("TRADOTX_BROKER", "alpaca").strip().lower()
@@ -112,10 +108,6 @@ PROFIT_RUN_TRAIL_ATR_MULTIPLIER = float(os.getenv("TRADOTX_PROFIT_RUN_TRAIL_ATR_
 # Compliance behavior.
 ENFORCE_PDT_RULE = os.getenv("TRADOTX_ENFORCE_PDT_RULE", "false").strip().lower() == "true"
 ENFORCE_MARKET_HOURS = os.getenv("TRADOTX_ENFORCE_MARKET_HOURS", "true").strip().lower() == "true"
-
-# Dashboard access controls.
-ENABLE_DASHBOARD_AUTH = os.getenv("TRADOTX_ENABLE_DASHBOARD_AUTH", "false").strip().lower() == "true"
-DASHBOARD_PASSWORD_HASH = os.getenv("TRADOTX_DASHBOARD_PASSWORD_HASH", "")
 
 # Swing strategy watchlist (shared by the bot and the dashboard).
 TARGET_WATCHLIST = [

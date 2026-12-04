@@ -1,5 +1,5 @@
-"""Top-10 list cards for the Ticker Lookup tab: Steady Uptrend and Under $5 Uptrend. Each card opens its
-list. Reads models/top_odds*.json, written by `python -m research.top_odds` (the bot refreshes both
+"""Top-10 lists for the Ticker Lookup tab: Steady Uptrend and Under $5 Uptrend, picked in a side card and
+opened at the bottom of the page. Reads models/top_odds*.json, written by `python -m research.top_odds` (the bot refreshes both
 once a day after the close)."""
 import json
 import time
@@ -12,8 +12,8 @@ import tips
 
 MODELS = Path(__file__).resolve().parent / "models"
 LISTS = {
-    "steady": {"file": "top_odds.json", "title": "Steady Uptrend", "sub": "Liquid US stocks priced $10+"},
-    "under5": {"file": "top_odds_under5.json", "title": "Under $5 Uptrend", "sub": "Stocks trading between $1 and $5"},
+    "steady": {"file": "top_odds.json", "title": "Steady Uptrend"},
+    "under5": {"file": "top_odds_under5.json", "title": "Under $5 Uptrend"},
 }
 UP_C, DOWN_C, MUTED_C, TEXT_C = "#2ee59d", "#ff4d6d", "#a6a18c", "#f6f3e6"
 HORIZONS = ["1 week", "2 weeks", "1 month"]
@@ -129,58 +129,6 @@ def _render_picks(m: dict, key: str):
                  column_config={"Ticker": st.column_config.TextColumn("Ticker", pinned=True)})
 
 
-def _card(key: str, m: dict | None, is_open: bool) -> None:
-    meta = LISTS[key]
-    with st.container(border=True):
-        if not m or not m.get("top"):
-            st.markdown(f'<div class="tx-card-title">{meta["title"]}</div><div class="tx-card-note">{meta["sub"]}</div>'
-                        '<div class="tx-empty" style="padding:14px">Not built yet. The bot builds it after the close.</div>',
-                        unsafe_allow_html=True)
-            return
-        h1 = m["methods"][m["chosen"]]["holdout"].get("1 month", {})
-        spy1 = (m.get("index") or {}).get("1 month", {})
-        label, verdict_text, vc = _verdict(m)
-        hit = h1.get("hit", 0)
-        hc = UP_C if hit >= 0.5 else DOWN_C
-        chips = "".join(f'<span style="padding:2px 8px;border:1px solid #2b2814;border-radius:99px;font-size:.75rem;'
-                        f'color:{TEXT_C}">{t["symbol"]}</span>' for t in m["top"][:5])
-        spy_txt = f" · S&amp;P 500 fund {spy1['hit'] * 100:.0f}%" if spy1 else ""
-        st.markdown(
-            f'<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">'
-            f'<div><div class="tx-card-title" style="font-size:1.05rem">{meta["title"]}</div>'
-            f'<div class="tx-card-note">{meta["sub"]} · ranked by {m["chosen_name"].lower()}</div></div>'
-            f'<span style="display:inline-flex;align-items:center;gap:6px;font-size:.72rem;color:{TEXT_C};'
-            f'border:1px solid {vc};border-radius:99px;padding:3px 9px;white-space:nowrap">'
-            f'<i style="width:7px;height:7px;border-radius:99px;background:{vc}"></i>{label}{tips.tip(verdict_text, "r")}</span></div>'
-            f'<div style="display:flex;align-items:baseline;gap:8px;margin-top:6px">'
-            f'<span style="font-size:1.7rem;font-weight:700;color:{hc};font-variant-numeric:tabular-nums">{hit * 100:.0f}%</span>'
-            f'<span style="font-size:.8rem;color:{MUTED_C};display:inline-flex;align-items:center">of past picks rose within a month'
-            f'{tips.tip(PICKS_TIP, "l" if key == next(iter(LISTS)) else "r")}</span></div>'
-            f'<div style="font-size:.78rem;color:{MUTED_C}">Average stock in this list {h1.get("u_hit", 0) * 100:.0f}%'
-            f'{spy_txt} · {h1.get("big_loss", 0) * 100:.0f}% of picks fell 5%+</div>'
-            f'<div style="display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px">{chips}'
-            f'<span style="font-size:.75rem;color:{MUTED_C};padding:2px 4px">+{max(0, len(m["top"]) - 5)} more</span></div>',
-            unsafe_allow_html=True)
-        if st.button("Hide list" if is_open else "View list", key=f"open_{key}", width="stretch",
-                     type="primary" if is_open else "secondary"):
-            st.session_state["top_list"] = None if is_open else key
-            st.rerun()
-
-
-def render():
-    models = {k: load(k) for k in LISTS}
-    st.markdown('<div class="tx-card-title" style="margin:4px 0 8px;display:flex;align-items:center">'
-                f'Top 10 lists: most likely to go up{tips.tip(LISTS_TIP, "l")}</div>', unsafe_allow_html=True)
-    open_key = st.session_state.get("top_list")
-    cols = st.columns(len(LISTS))
-    for col, key in zip(cols, LISTS):
-        with col:
-            _card(key, models[key], open_key == key)
-    if open_key and models.get(open_key) and models[open_key].get("top"):
-        st.write("")
-        _render_list(open_key, models[open_key])
-
-
 ANCHOR = "tx-top10"  # scroll target for the open list at the bottom of the Ticker Lookup tab
 
 
@@ -281,13 +229,8 @@ def _render_list(key: str, m: dict):
 # ------------------------------------------------------------------ explanations behind the i icons
 LISTS_TIP = (
     "Two lists of the 10 stocks most likely to rise, rebuilt every evening. Each ranking was tested on "
-    "years of past data it never saw. The badge says whether it actually beat the alternatives; **View "
-    "list** shows the ten stocks and the full test.")
-PICKS_TIP = (
-    "**How often past picks rose:** of the stocks this ranking chose in the past, this share were higher "
-    "a month later.\n"
-    "Compare with the **average stock in this list** below it: the gap is what the ranking really adds. "
-    "The **S&P 500 fund** is the easy alternative. **Fell 5%+** = how often a pick lost 5% or more.")
+    "years of past data it never saw. The label says whether it actually beat the alternatives; pick a "
+    "list to see the ten stocks and the full test.")
 TABLE_TIP = (
     "Click a ticker to open it in the lookup; click a header to sort.\n"
     "**1-mo:** the stock's move over the past month.\n"

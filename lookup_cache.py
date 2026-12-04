@@ -109,14 +109,6 @@ def recent(limit: int = 15) -> list[dict]:
     return out
 
 
-def forget(symbol: str):
-    try:
-        with sqlite3.connect(database.DB_NAME, timeout=30) as conn:
-            conn.execute("DELETE FROM ticker_lookups WHERE symbol=?", (symbol,))
-    except sqlite3.OperationalError:
-        pass
-
-
 def short_price(x: float) -> str:
     """Fewest characters that still read clearly: $1,234 · $187 · $42.5 · $3.17."""
     if x is None or x != x:

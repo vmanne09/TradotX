@@ -141,7 +141,7 @@ def render():
         st.markdown(f'<div style="display:flex;align-items:center;font-size:13px;color:{pv.TEXT};margin:6px 0 2px">'
                     f'Every probe{tips.tip(EXPECTED_TIP, "l")}</div>', unsafe_allow_html=True)
         st.dataframe(
-            tips.as_text(view[["entry_date", "Agent", "symbol", "blocked_by", "qty", "entry", "exit", "status", "pnl", "ret_pct",
+            tips.sortable(view[["entry_date", "Agent", "symbol", "blocked_by", "qty", "entry", "exit", "status", "pnl", "ret_pct",
                   "exp_pct"]]
             .rename(columns={"entry_date": "Date", "symbol": "Symbol", "blocked_by": "Blocked by", "qty": "Shares",
                              "entry": "Buy", "exit": "Sell", "status": "Status", "pnl": "P&L $",

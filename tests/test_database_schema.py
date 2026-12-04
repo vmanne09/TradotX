@@ -21,11 +21,11 @@ class DatabaseSchemaTests(unittest.TestCase):
 
         conn = sqlite3.connect(self.db_path)
         cur = conn.cursor()
-        cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('trades', 'watchlist_proposals', 'live_prices', 'bot_logs')")
+        cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('trades', 'live_prices', 'bot_logs')")
         names = {row[0] for row in cur.fetchall()}
         conn.close()
 
-        self.assertTrue({"trades", "watchlist_proposals", "live_prices", "bot_logs"}.issubset(names))
+        self.assertTrue({"trades", "live_prices", "bot_logs"}.issubset(names))
 
 
 if __name__ == "__main__":

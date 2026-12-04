@@ -351,10 +351,6 @@ def run(profile: str = "steady", log=print) -> dict:
     return model
 
 
-def run_all(log=print) -> dict:
-    return {k: run(k, log) for k in PROFILES}
-
-
 def _prune_cache(keep: int = 2):
     """The daily job writes a new 5-year file each day; keep only the newest few per kind."""
     from research.data import CACHE

@@ -13,7 +13,6 @@ BORDER = "#2b2814"      # yellow-tinted hairline
 BORDER_HI = "#4a4318"   # hover / focus border
 TEXT = "#f6f3e6"
 MUTED = "#a6a18c"       # secondary text
-DIM = "#6f6b5c"         # tertiary text, axis labels
 
 # ---- signal colours ----
 ACCENT = "#ffd60a"      # neon yellow
@@ -29,8 +28,6 @@ CASH = "#2f2d22"
 # ---- chart series ----
 PORTFOLIO = ACCENT
 BENCH = INFO
-EMA20 = WARN
-EMA50 = DIM
 CATEGORICAL = [ACCENT, INFO, GAIN, "#f72585", WARN, "#9d7bff", "#e9e4cc", LOSS]
 
 TONE = {"good": GAIN, "warn": WARN, "bad": LOSS, "neutral": MUTED}

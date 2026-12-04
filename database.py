@@ -25,16 +25,6 @@ def initialize_database():
             )
         """)
         cursor.execute("""
-            CREATE TABLE IF NOT EXISTS watchlist_proposals (
-                symbol TEXT PRIMARY KEY,
-                detected_pattern TEXT NOT NULL,
-                current_price REAL NOT NULL,
-                target_10pct_price REAL NOT NULL,
-                approved INTEGER DEFAULT 0,
-                timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
-            )
-        """)
-        cursor.execute("""
             CREATE TABLE IF NOT EXISTS live_prices (
                 symbol TEXT PRIMARY KEY,
                 price REAL NOT NULL,
@@ -66,25 +56,6 @@ def log_trade_execution(order_id, symbol, qty, price, take_profit, stop_loss):
         connection.commit()
     finally:
         connection.close()
-
-def save_proposal(symbol, pattern, current_price, target_price):
-    connection = sqlite3.connect(DB_NAME, timeout=30)
-    cursor = connection.cursor()
-    try:
-        cursor.execute("""
-            INSERT OR REPLACE INTO watchlist_proposals (symbol, detected_pattern, current_price, target_10pct_price, approved)
-            VALUES (?, ?, ?, ?, 0)
-        """, (symbol, pattern, current_price, target_price))
-        connection.commit()
-    finally:
-        connection.close()
-
-def approve_stock(symbol):
-    connection = sqlite3.connect(DB_NAME, timeout=30)
-    cursor = connection.cursor()
-    cursor.execute("UPDATE watchlist_proposals SET approved = 1 WHERE symbol = ?", (symbol,))
-    connection.commit()
-    connection.close()
 
 if __name__ == "__main__":
     initialize_database()

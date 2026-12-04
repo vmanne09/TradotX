@@ -102,11 +102,6 @@ def sign_color(gain: str, loss: str):
     return lambda v: "" if v is None or v != v or v == 0 or isinstance(v, str) else (gain if v > 0 else loss)
 
 
-def as_text(df, formats: dict):
-    """Older name for sortable(): missing values show as an em dash and numbers still sort by value."""
-    return sortable(df, formats)
-
-
 TICKER_STYLE = "color:#ffd60a;font-weight:700"  # tickers you can click read as links
 SCROLL_FLAG = "_scroll_to_lookup"  # set on a ticker click; ticker_view scrolls the lookup into view
 SCROLL_TARGET = "_scroll_target"   # optional element id to scroll to instead of the top (e.g. an opened list)
