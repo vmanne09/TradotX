@@ -12,7 +12,9 @@ import movers_view
 import tips
 import top_view
 import watchlist_view
-from portfolio_view import GAIN, LOSS, MUTED, PORTFOLIO, TEXT, _clock, _finish
+import whatif_view
+import market_hours
+from portfolio_view import GAIN, LOSS, MUTED, PORTFOLIO, TEXT, _clock, _finish, market_session
 
 SYMBOL_RE = re.compile(r"^[A-Z][A-Z.]{0,5}$")
 EMA20_C, EMA50_C = "#ff9f1c", "#6f6b5c"  # categorical slot 2, recessive gray
@@ -142,8 +144,11 @@ def render(data_client):
     with side:
         _render_recent()  # after the lookup, so a new search shows up in the list right away
         if shown:
-            _render_checklist(*shown)
+            _render_checklist(*shown[:2])
         top_view.render_picker()
+    if shown:
+        st.write("")
+        whatif_view.render(data_client, *shown)
     st.write("")
     watchlist_view.render()
     st.write("")
@@ -239,6 +244,25 @@ def _freshness(payload: dict) -> str:
         return ""
 
 
+@st.cache_data(ttl=60, show_spinner=False)
+def _ext_quote(_client, symbol: str, minute: str) -> dict | None:
+    """Latest extended-hours price, re-fetched at most once a minute (`minute` is the cache key)."""
+    return lookup_engine.extended_quote(_client, symbol, pd.Timestamp.now(tz="UTC").to_pydatetime())
+
+
+def _ext_line(ext: dict) -> str:
+    close = ext["close"]
+    chg = ext["price"] / close - 1 if close else 0.0
+    px = (lambda x: f"${x:,.4f}") if ext["price"] < 1 else _usd
+    c = GAIN if chg > 0 else LOSS if chg < 0 else TEXT
+    return (f'<div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:.85rem;color:#a6a18c;'
+            f'margin:-4px 0 10px"><span style="color:{TEXT};font-weight:600">{market_hours.label(ext["session"])}'
+            f'</span><span style="color:{TEXT};font-variant-numeric:tabular-nums;font-weight:700">{px(ext["price"])}'
+            f'</span><span style="color:{c}">{chg * 100:+.1f}% vs {ext["close_day"]:%a} close {px(close)}</span>'
+            f'<span>· {ext["time"]:%a %H:%M} ET, about 16 min delayed · {ext["volume"]:,.0f} shares</span>'
+            f'{tips.tip(EXT_TIP, "l")}</div>')
+
+
 def _reassess(symbol: str):
     st.session_state["_reassess"] = symbol
 
@@ -280,6 +304,11 @@ def _render_lookup(data_client):
         f'<i style="width:8px;height:8px;border-radius:99px;background:{tone};display:inline-block"></i>{a["status"]}'
         f'{tips.tip(STATUS_TIP, "l")}</div>',
         unsafe_allow_html=True)
+    ext = None
+    if market_session() != "regular":
+        ext = _ext_quote(data_client, symbol, pd.Timestamp.now(tz="UTC").strftime("%Y%m%d%H%M"))
+        if ext:
+            st.markdown(_ext_line(ext), unsafe_allow_html=True)
     st.button("Re-assess now", key="reassess_btn", icon=":material/refresh:", type="tertiary",
               on_click=_reassess, args=(symbol,),
               help="Recompute this ticker as of this moment (live prices while the market is open) instead of "
@@ -338,7 +367,7 @@ def _render_lookup(data_client):
 
     st.caption("TradotX's mechanical rules applied to one ticker: not a forecast or investment advice. Replay "
                "tests found no proven edge for the swing rules (about +$0.10 a trade over 2 years).")
-    return symbol, a
+    return symbol, a, ext
 
 
 def _render_checklist(symbol: str, a: dict):
@@ -383,10 +412,18 @@ FRESH_TIP = (
     "**When it's checked:** saved stocks are re-checked every trading day between **9:45 and 10:00 ET**, "
     "15 minutes after the market opens. A new ticker you search is checked **right then**; **Re-assess "
     "now** does the same for a saved one.\n"
-    "**Live prices** during market hours come from one exchange (IEX) in real time; full-market data is "
-    "15 minutes late on the free plan.\n"
+    "**Live prices** during the regular session (9:30 AM-4:00 PM ET) come from one exchange (IEX) in real time; "
+    "full-market data is 15 minutes late on the free plan. Outside those hours the latest pre-market, after-hours "
+    "or overnight price shows under the status.\n"
     "**Volume** is compared with what's normal by the same time of day, so early-morning readings stay "
     "fair.")
+EXT_TIP = (
+    "US stocks now trade about 23 hours a day, Sunday 8 PM to Friday 8 PM ET: **pre-market** 4:00-9:30 AM, the "
+    "**regular session** 9:30 AM-4:00 PM, **after-hours** 4:00-8:00 PM and **overnight** 8:00 PM-4:00 AM.\n"
+    "This is the latest price from outside the regular session. Far fewer shares trade then, so prices can jump "
+    "around and the gap between buy and sell prices is wider; only limit orders work, and stop orders don't "
+    "trigger.\n"
+    "The bot's levels and odds above still use regular-session prices, which its rules were built and tested on.")
 STATUS_TIP = (
     "What the bot would do with this stock today, by its own rules:\n"
     "**Waiting:** not every buy check passes yet.\n"

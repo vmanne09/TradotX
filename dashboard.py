@@ -9,6 +9,7 @@ import config
 import broker
 import engine
 import indicators
+import market_hours
 import database
 import portfolio_view
 import results_view
@@ -108,8 +109,13 @@ Nothing here is real money or investment advice. Hover any **ⓘ** for a plain-E
 - **Ticker Lookup:** Should I care about this one stock? Plus cheap movers and Top-10 lists.
 - **Action Desk:** Buy or sell by hand, with safety exits attached.
 - **Positions:** What do I own, and which strategy is earning its keep?
-- **Swing Scanner:** What is the watchlist doing today?
 - **Bot Logs:** What has the robot been doing, and why?
+
+**Trading hours** (US Eastern time)
+Stocks now trade about 23 hours a day, Sunday 8 PM to Friday 8 PM: **pre-market** 4:00–9:30 AM, the **regular
+session** 9:30 AM–4:00 PM, **after-hours** 4:00–8:00 PM and **overnight** 8:00 PM–4:00 AM. The robot trades only
+in the regular session, when most shares change hands and its rules were tested. Outside it, the Ticker Lookup
+shows the latest price, about 16 minutes late.
 
 **A simple daily routine**
 1. **Overview:** up or down today? Beating SPY?
@@ -140,6 +146,11 @@ with st.sidebar:
 
     st.markdown(
         '<div class="tx-card-title" style="display:flex;align-items:center;margin:14px 0 6px">System</div>'
+        + _kv("Market", market_hours.label(portfolio_view.market_session()).upper(),
+              portfolio_view.market_session() == "regular",
+              "Which trading session is live. **Regular session** 9:30 AM–4:00 PM ET is the only one the bot "
+              "trades in. **Pre-market** 4:00–9:30 AM, **after-hours** 4:00–8:00 PM and **overnight** 8:00 PM–4:00 "
+              "AM trade on far fewer shares, with limit orders only.")
         + _kv("Broker", config.BROKER.upper(), tip="The brokerage (the company that holds the account and places "
               "trades) the bot uses.")
         + _kv("Account", "PAPER" if config.ALPACA_PAPER else "LIVE MONEY", config.ALPACA_PAPER,

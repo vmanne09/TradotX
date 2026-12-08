@@ -94,6 +94,47 @@ def live_today(client, symbols, hist: dict, now: datetime) -> tuple[dict, dict]:
     return out, meta
 
 
+def extended_quote(client, symbol: str, now: datetime) -> dict | None:
+    """Latest price traded outside the regular session (pre-market, after-hours or overnight), from SIP minute
+    bars ~16 minutes late. None when nothing has traded since the last regular-session bar.
+
+    Since 23/5 trading began (Dec 6, 2026) a stock can move a lot between closes; the assessment itself stays on
+    regular-session bars, which its rules were built and tested on, and this price is shown next to it."""
+    try:
+        df = client.get_stock_bars(StockBarsRequest(
+            symbol_or_symbols=symbol, timeframe=TimeFrame.Minute, feed=DataFeed.SIP, adjustment=Adjustment.SPLIT,
+            start=now - timedelta(days=4), end=now - SIP_DELAY)).df
+    except Exception:
+        return None
+    if df is None or df.empty:
+        return None
+    bars = df.xs(symbol, level="symbol") if "symbol" in df.index.names else df
+    t = bars.index.tz_convert(ET)
+    regular = (t.time >= OPEN) & (t.time < dtime(16, 0)) & (t.dayofweek < 5)
+    if not regular.any():
+        return None
+    after = bars[t > t[regular][-1]]
+    if after.empty:
+        return None
+    last_t = after.index[-1].tz_convert(ET)
+    hhmm = last_t.time()
+    sess = "pre" if dtime(4, 0) <= hhmm < OPEN else "after" if dtime(16, 0) <= hhmm < dtime(20, 0) else "overnight"
+    close = float(bars[regular]["close"].iloc[-1])
+    try:  # the official close (closing auction) comes from the daily bar of that last regular session
+        day = t[regular][-1].normalize()
+        d = client.get_stock_bars(StockBarsRequest(
+            symbol_or_symbols=symbol, timeframe=TimeFrame.Day, feed=DataFeed.SIP, adjustment=Adjustment.SPLIT,
+            start=now - timedelta(days=6), end=now - SIP_DELAY)).df
+        d = d.xs(symbol, level="symbol") if "symbol" in d.index.names else d
+        d = d[d.index.tz_convert(ET).normalize() == day]
+        if not d.empty:
+            close = float(d["close"].iloc[-1])
+    except Exception:
+        pass
+    return {"price": float(after["close"].iloc[-1]), "time": last_t, "session": sess, "close": close,
+            "close_day": t[regular][-1], "volume": float(after["volume"].sum())}
+
+
 def stressed(spy: pd.DataFrame | None, now: datetime) -> bool:
     """Market-stress flag from SPY's completed sessions (today's partial bar left out)."""
     if spy is None or spy.empty:

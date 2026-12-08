@@ -21,6 +21,7 @@ import streamlit as st
 
 import config
 import database
+import market_hours
 import theme
 from scrub_chart import scrub_chart
 
@@ -128,6 +129,25 @@ def _top_gainers(equity: float, limit: int = 12) -> pd.DataFrame:
 @st.cache_data(ttl=60, show_spinner=False)
 def _clock() -> dict:
     return _trading().get("/clock")
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _calendar(day: str) -> dict:
+    """Trading days around `day` from Alpaca's calendar (cached for an hour; `day` is the cache key)."""
+    start, end = market_hours.calendar_window(pd.Timestamp(day, tz=ET))
+    return market_hours.parse_calendar(_trading().get("/calendar", {"start": start, "end": end}))
+
+
+def market_session() -> str:
+    """'regular' | 'pre' | 'after' | 'overnight' | 'closed' right now (23/5 trading)."""
+    now = pd.Timestamp.now(tz=ET)
+    try:
+        return market_hours.session(now, _calendar(now.strftime("%Y-%m-%d")))
+    except Exception:
+        try:
+            return "regular" if _clock().get("is_open") else "closed"
+        except Exception:
+            return "closed"
 
 
 def _bot_status() -> str:
@@ -535,7 +555,7 @@ def render(watchlist):
                              ignore_index=True)
 
         # ---- 1. hero: scrub chart of account value ----
-        status = "Market open" if is_open else "Market closed"
+        status = market_hours.label(market_session())
         base = hist.attrs.get("base") if range_key == "1D" else None
         base = base or (float(hist["equity"].iloc[0]) if len(hist) else equity)
         scrub_chart(hist["equity"].tolist(), _point_labels(hist["time"], range_key), base,
