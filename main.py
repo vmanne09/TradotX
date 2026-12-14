@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from datetime import datetime, timedelta
 import pandas as pd
 
+import agents
 import broker
 import config
 import database
@@ -263,6 +264,7 @@ def run_trading_strategy_cycle(market_clock=None):
     import reversal
     other_owned = uptrend.owned_symbols() | uptrend._momentum_symbols() | reversal.owned_symbols()  # own strategies
     open_position_count = sum(1 for sym, p in open_pos_map.items() if p.get("qty", 0) > 0 and sym not in other_owned)
+    swing_setups = []  # stocks passing every buy check this cycle, for the agent board
 
     with sqlite3.connect(DB_NAME, timeout=30) as conn:
         cur = conn.cursor()
@@ -346,18 +348,21 @@ def run_trading_strategy_cycle(market_clock=None):
                         continue
 
                 # --- 2. Entry Evaluation ---
+                setup_ok = ((symbol_regime != "bear" or config.ALLOW_BEAR_ENTRIES)
+                            and indicators.is_high_probability_setup(df, regime=symbol_regime, risk_mode=risk_mode))
+                if setup_ok and held_qty <= 0:
+                    last = df.iloc[-1]
+                    swing_setups.append({"symbol": symbol, "price": current_price, "rsi": float(last["rsi"]),
+                                         "rvol": float(last["rvol"]), "regime": symbol_regime})
                 # Blocked only by the stress pause: a setup may still go through as a small probe trade.
                 probe_mode = not can_open_entries and stressed
                 if not can_open_entries and not probe_mode:
                     continue
 
-                if symbol_regime == "bear" and not config.ALLOW_BEAR_ENTRIES:
-                    continue
-
                 if not engine.can_open_new_position(open_position_count):
                     continue
 
-                if not indicators.is_high_probability_setup(df, regime=symbol_regime, risk_mode=risk_mode):
+                if not setup_ok:
                     continue
 
                 if not engine.can_execute_order(account_info, market_clock):
@@ -406,6 +411,163 @@ def run_trading_strategy_cycle(market_clock=None):
                     log_bot_activity(f"🧯 Entry skipped for {symbol}: Insufficient buying power.")
                 else:
                     log_bot_activity(f"⚠️ Error processing {symbol}: {exc}")
+
+    _publish_swing(swing_setups, market_clock, can_open_entries, stressed, guard_reason, risk_mode,
+                   open_position_count)
+
+
+def _publish_swing(setups, clock, can_open_entries, stressed, guard_reason, risk_mode, held):
+    n = len(TARGET_WATCHLIST)
+    pick = agents.best_swing(setups)
+    if not can_open_entries:
+        state = "paused"
+        detail = ("Market stress: new buys paused, only a small probe trade can go through" if stressed
+                  else f"New buys paused: {guard_reason}")
+    elif not getattr(clock, "is_open", False):
+        state, detail = "waiting", f"Market closed: checking {n} stocks every 15 min on the last close; buys 9:30–4:00 ET"
+    elif pick:
+        state, detail = "ready", f"{len(setups)} of {n} watchlist stocks pass every buy check"
+    else:
+        state, detail = ("holding" if held else "hunting"), f"Watching {n} stocks; none passes every buy check yet"
+    agents.publish("swing", state, detail, pick, holding=held)
+    agents.publish("manager", "ready" if can_open_entries else "paused", guard_reason or "",
+                   extra={"entries_open": bool(can_open_entries), "risk_mode": risk_mode, "stressed": bool(stressed)})
+
+
+AGENT_PUBLISH = {"at": 0.0}
+
+
+def publish_agents(clock, momentum_strategy, uptrend_strategy, reversal_strategy, crypto_strategy):
+    """Every 15s, each agent's state and #1 setup for the dashboard's agent board (swing reports itself)."""
+    if time.time() - AGENT_PUBLISH["at"] < 15:
+        return
+    AGENT_PUBLISH["at"] = time.time()
+    now_et = pd.Timestamp(clock.timestamp).tz_convert("America/New_York")
+    today, hhmm = now_et.date(), now_et.strftime("%H:%M")
+    import probes
+    import reversal
+    import uptrend
+
+    def momentum():
+        if not momentum_strategy:
+            return agents.publish("momentum", "off", "Turned off (TRADOTX_MOMENTUM_ENABLED=false)"
+                                  if not config.MOMENTUM_ENABLED else "Didn't start; see the log")
+        held = len(momentum_strategy._rows("trade_date=? AND status IN ('pending','open')", (today.isoformat(),)))
+        window = f"{config.MOMENTUM_ENTRY_START}–{config.MOMENTUM_ENTRY_END} ET"
+        scanning = clock.is_open and "09:30" <= hhmm < config.MOMENTUM_ENTRY_END
+        short = momentum_strategy.shortlist if scanning else []
+        pick = None
+        if short:
+            c = short[0]
+            pick = {"symbol": c.symbol,
+                    "setup": f"Top gapper · {'above' if c.price >= c.vwap else 'below'} VWAP · "
+                             f"{c.price / c.day_high * 100:.0f}% of the day's high" if c.day_high else "Top gapper",
+                    "metric": f"+{c.gap_pct * 100:.1f}% today · ${c.price:,.2f} · "
+                              f"${c.est_dollar_volume / 1e6:,.1f}M traded"}
+        if not clock.is_open:
+            state, detail = ("holding" if held else "waiting"), f"Market closed. Entries run {window}."
+        elif not momentum_strategy.can_trade():
+            state, detail = "paused", "EV model shows no positive edge for any gap size, so it isn't scanning"
+        elif not scanning:
+            state = "holding" if held else "waiting"
+            detail = f"Entry window {window} is over; sells by {config.MOMENTUM_FLATTEN_AT} ET"
+        else:
+            state = "ready" if pick else "hunting"
+            detail = (f"{len(short)} stocks pass the gap filters" if short
+                      else "No stock passes the gap filters yet")
+        agents.publish("momentum", state, detail, pick, holding=held)
+
+    def steady():
+        model = uptrend.load_model()
+        ok, why = uptrend.gate(model, today)
+        active = uptrend.rows("status IN ('pending','open','closing')")
+        exclude = {r["symbol"] for r in active} | uptrend._momentum_symbols() | reversal.owned_symbols()
+        cands = uptrend.candidates(model, exclude) if model else []
+        pick = None
+        if cands:
+            t = cands[0]
+            odds = (t.get("odds") or {}).get("1 month", {}).get("p_up")
+            pick = {"symbol": t["symbol"], "setup": f"Rank #{t['rank']} of {len(model['top'])} steady climbers",
+                    "metric": f"${t['price']:,.2f} · 12-month {t['r12_1'] * 100:+.0f}% · "
+                              + (f"rose in a month {odds * 100:.0f}% of the time" if odds else
+                                 f"volatility {t['vol'] * 100:.0f}%/yr")}
+        slots = config.UPTREND_MAX_POSITIONS
+        if not uptrend_strategy:
+            state, detail = "off", ("Turned off (TRADOTX_UPTREND_ENABLED=false)" if not config.UPTREND_ENABLED
+                                    else "Didn't start; see the log")
+        elif not ok:
+            state, detail = "paused", f"New buys paused: {why}"
+        elif len(active) >= slots:
+            state, detail = "holding", f"All {slots} slots used"
+        elif not clock.is_open or hhmm < config.UPTREND_ENTRY_AFTER:
+            state, detail = "waiting", f"{len(active)}/{slots} slots used · buys after {config.UPTREND_ENTRY_AFTER} ET"
+        else:
+            state = "ready" if pick else "hunting"
+            detail = f"{len(active)}/{slots} slots used · list as of {model.get('as_of')}"
+        agents.publish("uptrend", state, detail, pick, holding=len(active))
+
+    def q1():
+        picks = reversal.load_json(reversal.PICKS_PATH)
+        research = reversal.load_json(reversal.QUEUE_PATH)
+        sessions = reversal_strategy.sessions(today) if reversal_strategy else []
+        ok, why = reversal.gate(picks, research, today, sessions)
+        active = reversal.rows(f"status IN ({','.join('?' * len(reversal.ACTIVE))})", reversal.ACTIVE)
+        chosen = reversal.choose((picks or {}).get("picks", []), reversal.owned_symbols(), 1)
+        pick = None
+        if chosen:
+            p = chosen[0]
+            pick = {"symbol": p["symbol"], "setup": ("Next basket · " if active else "")
+                    + f"Biggest 5-day drop still above its 200-day average (#{p['rank']})",
+                    "metric": f"{p['r5'] * 100:+.1f}% in 5 days · ${p['price']:,.2f} at the {picks['as_of']} close"}
+        if not reversal_strategy:
+            state, detail = "off", ("Turned off (TRADOTX_REVERSAL_ENABLED=false)" if not config.REVERSAL_ENABLED
+                                    else "Didn't start; see the log")
+        elif active:
+            state, detail = "holding", (f"Holding the basket from {active[0]['basket']}; sells after "
+                                        f"{config.REVERSAL_TRADE_AFTER} ET on {active[0]['exit_due']}")
+        elif not ok:
+            state, detail = "paused", f"New baskets paused: {why}"
+        elif clock.is_open and reversal.in_window(now_et.time()):
+            state, detail = ("ready" if pick else "hunting"), f"Buying today's {config.REVERSAL_TOP_N}-stock basket"
+        else:
+            state, detail = "waiting", f"Buys a {config.REVERSAL_TOP_N}-stock basket after {config.REVERSAL_TRADE_AFTER} ET"
+        agents.publish("reversal", state, detail, pick, holding=len(active))
+
+    def crypto():
+        if not crypto_strategy:
+            return agents.publish("crypto", "off", "Turned off (TRADOTX_CRYPTO_ENABLED=false)"
+                                  if not config.CRYPTO_ENABLED else "Didn't start; see the log")
+        held = len(crypto_strategy._rows("status='open'"))
+        hits, sig = crypto_strategy.shortlist, crypto_strategy.signals
+        pick = None
+        if hits and hits[0] in sig:
+            s = sig[hits[0]]
+            pick = {"symbol": hits[0], "setup": "Breaking its 4-hour high on rising volume",
+                    "metric": f"{s['change_24h'] * 100:+.1f}% in 24h · volume {s['volume_ratio']:.1f}× · "
+                              f"spread {s['spread'] * 100:.2f}%"}
+        state = "ready" if pick else ("holding" if held else "hunting")
+        agents.publish("crypto", state, f"{len(sig)} pairs checked · {len(hits)} breaking out", pick, holding=held)
+
+    def probe():
+        if not config.PROBES_ENABLED:
+            return agents.publish("probes", "off", "Turned off (TRADOTX_PROBES_ENABLED=false)")
+        todays = probes.rows("entry_date=?", (today.isoformat(),))
+        if todays:
+            r = todays[-1]
+            pick = {"symbol": r["symbol"], "setup": f"{r['strategy'].title()} setup blocked by {r['blocked_by']}, "
+                                                    "let through at a small size",
+                    "metric": f"{float(r['qty'] or 0):g} shares @ ${float(r['price'] or 0):,.2f}"}
+            return agents.publish("probes", "holding", f"{len(todays)} probe trade(s) today", pick,
+                                  holding=len(todays))
+        agents.publish("probes", "hunting" if clock.is_open else "waiting",
+                       f"Watching for a blocked setup (at most {config.PROBE_MAX_PER_DAY} per agent a day)")
+
+    for key, fn in (("momentum", momentum), ("uptrend", steady), ("reversal", q1), ("crypto", crypto),
+                    ("probes", probe)):
+        try:
+            fn()
+        except Exception as exc:
+            agents.publish(key, "error", f"Couldn't read its state: {exc}"[:240])
 
 
 def build_momentum_strategy():
@@ -812,6 +974,10 @@ if __name__ == "__main__":
             except Exception as exc:
                 log_bot_activity(f"Crypto tick error (will retry): {exc}")
 
+        try:
+            publish_agents(clock, momentum_strategy, uptrend_strategy, reversal_strategy, crypto_strategy)
+        except Exception as exc:
+            log_bot_activity(f"Agent board update failed: {exc}")
         try:
             maybe_refresh_top_odds(clock.is_open)
         except Exception as exc:

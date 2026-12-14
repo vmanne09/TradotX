@@ -3,6 +3,7 @@ import pandas as pd
 import streamlit as st
 from datetime import datetime, timedelta
 
+import agents_view
 import alerts
 import assessment
 import config
@@ -626,4 +627,5 @@ def _telemetry():
 
 
 with tab_logs:
-    tiles.board("logs", [Tile("telemetry", "Bot telemetry", _telemetry)])
+    tiles.board("logs", [Tile("agents", "Agent grid · live", agents_view.render),
+                         Tile("telemetry", "Bot telemetry", _telemetry)])
