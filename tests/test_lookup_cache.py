@@ -44,7 +44,6 @@ class LookupCacheTests(unittest.TestCase):
         rows = lookup_cache.recent()
         self.assertEqual([r["symbol"] for r in rows], ["AAA", "BBB"])
         self.assertEqual(rows[0]["checks"], [["RSI in buy band", True], ["Volume participation", False]])
-        self.assertEqual(lookup_cache.checks_glyphs(rows[0]["checks"]), "✓✗")
 
     def test_next_refresh_is_the_next_945_snapshot(self):
         wed_after_close = datetime(2026, 11, 25, 22, 0, tzinfo=timezone.utc)  # 17:00 ET
@@ -74,10 +73,6 @@ class LookupCacheTests(unittest.TestCase):
         self.assertEqual([r["symbol"] for r in rows], ["BBB", "AAA"])  # AAA didn't jump to the top
         self.assertEqual(rows[1]["close"], 11)
         self.assertEqual(rows[1]["computed_at"], (self.now + timedelta(minutes=5)).isoformat())
-
-    def test_short_price(self):
-        self.assertEqual([lookup_cache.short_price(x) for x in (1234.5, 187.4, 42.46, 3.171)],
-                         ["$1,234", "$187", "$42.5", "$3.17"])
 
     def test_empty_database(self):
         self.assertEqual(lookup_cache.recent(), [])

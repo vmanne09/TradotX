@@ -16,7 +16,7 @@ from datetime import date, datetime, time as dtime, timedelta
 import pandas as pd
 
 ET = "America/New_York"
-PRE_START, REG_START, REG_END, AFTER_END = dtime(4, 0), dtime(9, 30), dtime(16, 0), dtime(20, 0)
+PRE_START, AFTER_END = dtime(4, 0), dtime(20, 0)  # regular hours come from Alpaca's calendar
 LABELS = {"regular": "Regular session", "pre": "Pre-market", "after": "After-hours", "overnight": "Overnight",
           "closed": "Closed"}
 

@@ -98,13 +98,6 @@ def last_complete_day() -> date:
     return now.date() if now.hour * 60 + now.minute >= 16 * 60 + 30 else now.date() - timedelta(days=1)
 
 
-_erf = np.vectorize(math.erf)
-
-
-def phi(x):
-    return 0.5 * (1 + _erf(np.asarray(x, dtype=float) / math.sqrt(2)))
-
-
 # ------------------------------------------------------------------ data
 def universe(data: HistoricalData, p: Profile, log=print) -> list[str]:
     """Liquid common stocks for a profile, ranked by median daily dollar volume over ~3 months."""

@@ -516,10 +516,6 @@ def _meter(label: str, used: float, limit: float, color: str, figure: str):
 
 def render(watchlist, lead: list | None = None):
     """Overview board; `lead` tiles (e.g. the signals strip) go first."""
-    if config.BROKER != "alpaca":
-        st.info("The overview uses Alpaca account and market data; it isn't available for Robinhood.")
-        return
-
     refresh_key = st.session_state.get("pv_refresh") or "5s"
     run_every = REFRESH[refresh_key]
     try:

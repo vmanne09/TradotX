@@ -198,16 +198,12 @@ def _uptrend_section(positions: dict):
 def tiles() -> list:
     """Account vs SPY, the strategy scorecard and Steady Uptrend picks, as tiles for the Positions board."""
     from tiles import Tile
-    if config.BROKER != "alpaca":
-        return [Tile("results", "Paper account results",
-                     lambda: st.info("Results use Alpaca account data; they aren't available for Robinhood."),
-                     frame=True)]
     st.markdown(CSS, unsafe_allow_html=True)
     try:
         orders = _filled_orders()
     except Exception as exc:
-        return [Tile("results", "Paper account results",
-                     lambda: st.error(f"Could not load orders from Alpaca: {exc}"), frame=True)]
+        msg = f"Could not load orders from Alpaca: {exc}"  # `exc` is cleared when the except block ends
+        return [Tile("results", "Paper account results", lambda: st.error(msg), frame=True)]
     month_back = pd.Timestamp.now(tz=ET) - pd.Timedelta(days=40)
     first = min(orders["time"].min(), month_back) if len(orders) else month_back  # covers the chart window
     spy = _spy_daily((first - pd.Timedelta(days=7)).strftime("%Y-%m-%d"))

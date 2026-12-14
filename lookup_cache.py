@@ -107,19 +107,3 @@ def recent(limit: int = 15) -> list[dict]:
         d["checks"] = json.loads(d["checks"] or "[]")
         out.append(d)
     return out
-
-
-def short_price(x: float) -> str:
-    """Fewest characters that still read clearly: $1,234 · $187 · $42.5 · $3.17."""
-    if x is None or x != x:
-        return "—"
-    if x >= 100:
-        return f"${x:,.0f}"
-    if x >= 10:
-        return f"${x:.1f}"
-    return f"${x:.2f}"
-
-
-def checks_glyphs(checks) -> str:
-    """Entry checklist as one glyph per rule, e.g. ✓✓✗✓."""
-    return "".join("✓" if ok else "✗" for _, ok in checks)

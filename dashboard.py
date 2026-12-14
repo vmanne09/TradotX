@@ -160,7 +160,7 @@ with st.sidebar:
               "Which trading session is live. **Regular session** 9:30 AM–4:00 PM ET is the only one the bot "
               "trades in. **Pre-market** 4:00–9:30 AM, **after-hours** 4:00–8:00 PM and **overnight** 8:00 PM–4:00 "
               "AM trade on far fewer shares, with limit orders only.")
-        + _kv("Broker", config.BROKER.upper(), tip="The brokerage (the company that holds the account and places "
+        + _kv("Broker", "ALPACA", tip="The brokerage (the company that holds the account and places "
               "trades) the bot uses.")
         + _kv("Account", "PAPER" if config.ALPACA_PAPER else "LIVE MONEY", config.ALPACA_PAPER,
               "**PAPER** = pretend money for practice. Nothing here touches real funds.")

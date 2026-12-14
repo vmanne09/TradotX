@@ -409,8 +409,8 @@ def run_trading_strategy_cycle(market_clock=None):
 
 
 def build_momentum_strategy():
-    """Market-wide gainer strategy; Alpaca only, since it needs the screener and live stream."""
-    if not config.MOMENTUM_ENABLED or config.BROKER != "alpaca":
+    """Market-wide gainer strategy: uses Alpaca's screener and live quote stream."""
+    if not config.MOMENTUM_ENABLED:
         return None
     import momentum
     import quote_stream
@@ -426,21 +426,21 @@ def build_momentum_strategy():
 
 
 def build_crypto_strategy():
-    if not config.CRYPTO_ENABLED or config.BROKER != "alpaca":
+    if not config.CRYPTO_ENABLED:
         return None
     import crypto
     return crypto.CryptoStrategy(trading_broker.client, config.DATA_API_KEY, config.DATA_SECRET_KEY, log_bot_activity)
 
 
 def build_uptrend_strategy():
-    if not config.UPTREND_ENABLED or config.BROKER != "alpaca":
+    if not config.UPTREND_ENABLED:
         return None
     import uptrend
     return uptrend.UptrendStrategy(trading_broker.client, data_client, log_bot_activity)
 
 
 def build_reversal_strategy():
-    if not config.REVERSAL_ENABLED or config.BROKER != "alpaca":
+    if not config.REVERSAL_ENABLED:
         return None
     import reversal
     return reversal.ReversalStrategy(trading_broker.client, data_client, log_bot_activity)
@@ -724,7 +724,7 @@ if __name__ == "__main__":
         log_bot_activity(f"🧪 Exit validation active: {config.EXIT_VALIDATION_DAYS}d test horizon.")
 
     log_bot_activity("Compliant Engine Online. Polling active.")
-    log_bot_activity(f"Broker mode: {config.BROKER} {'PAPER' if config.ALPACA_PAPER else 'LIVE MONEY'} | "
+    log_bot_activity(f"Broker mode: alpaca {'PAPER' if config.ALPACA_PAPER else 'LIVE MONEY'} | "
                      f"order routing {'ON' if config.ENABLE_LIVE_TRADING else 'OFF (signals only)'}")
 
     momentum_strategy = None

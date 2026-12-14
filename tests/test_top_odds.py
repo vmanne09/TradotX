@@ -58,10 +58,6 @@ class ScoringTests(unittest.TestCase):
         self.assertLess(lo, mean)
         self.assertGreater(hi, mean)
 
-    def test_phi(self):
-        self.assertAlmostEqual(float(top_odds.phi(0.0)), 0.5)
-        self.assertGreater(float(top_odds.phi(1.0)), 0.84)
-
 
 if __name__ == "__main__":
     unittest.main()

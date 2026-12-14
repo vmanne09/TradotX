@@ -13,25 +13,14 @@ DATA_SECRET_KEY = os.getenv("TRADOTX_DATA_SECRET_KEY", SECRET_KEY)
 if not DATA_API_KEY or not DATA_SECRET_KEY:
     raise ValueError("[CRITICAL] Missing market data API credentials. Configure TRADOTX_DATA_API_KEY/TRADOTX_DATA_SECRET_KEY or Alpaca keys.")
 
-# Broker routing: alpaca | robinhood
-BROKER = os.getenv("TRADOTX_BROKER", "alpaca").strip().lower()
-if BROKER not in {"alpaca", "robinhood"}:
-    raise ValueError("[CRITICAL] TRADOTX_BROKER must be 'alpaca' or 'robinhood'.")
-
 ALPACA_PAPER = os.getenv("TRADOTX_ALPACA_PAPER", "true").strip().lower() == "true"
 ENABLE_LIVE_TRADING = os.getenv("TRADOTX_ENABLE_LIVE_TRADING", "false").strip().lower() == "true"
 
 # Default-safe deployment lock: keep system on Alpaca paper mode until explicitly disabled.
 FORCE_PAPER_MODE = os.getenv("TRADOTX_FORCE_PAPER_MODE", "true").strip().lower() == "true"
 if FORCE_PAPER_MODE:
-    BROKER = "alpaca"
     ALPACA_PAPER = True
     ENABLE_LIVE_TRADING = False
-
-# Robinhood credentials (used only when TRADOTX_BROKER=robinhood).
-ROBINHOOD_USERNAME = os.getenv("ROBINHOOD_USERNAME", "")
-ROBINHOOD_PASSWORD = os.getenv("ROBINHOOD_PASSWORD", "")
-ROBINHOOD_MFA_CODE = os.getenv("ROBINHOOD_MFA_CODE", "")
 
 # Strategy profile: target 5% weekly growth on a $1,000 base account.
 BASE_CAPITAL = float(os.getenv("TRADOTX_BASE_CAPITAL", "1000"))
