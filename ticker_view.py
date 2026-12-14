@@ -12,7 +12,9 @@ import movers_view
 import tips
 import top_view
 import watchlist_view
+import tiles
 import whatif_view
+from tiles import Tile
 import market_hours
 from portfolio_view import GAIN, LOSS, MUTED, PORTFOLIO, TEXT, _clock, _finish, market_session
 
@@ -138,24 +140,58 @@ def _tile(label: str, value: str, note: str = "", color: str = TEXT, tip_text: s
 
 def render(data_client):
     st.markdown('<div id="tx-lookup-top"></div>', unsafe_allow_html=True)
-    main, side = st.columns([2.5, 1.5], gap="medium")
-    with main:
-        shown = _render_lookup(data_client)
-    with side:
-        _render_recent()  # after the lookup, so a new search shows up in the list right away
-        if shown:
-            _render_checklist(*shown[:2])
-        top_view.render_picker()
-    if shown:
-        st.write("")
-        whatif_view.render(data_client, *shown)
-    st.write("")
-    watchlist_view.render()
-    st.write("")
-    movers_view.render(data_client)
-    st.write("")
-    top_view.render_open()
+    ctx = {}
+
+    def lookup():
+        ctx["shown"] = _render_lookup(data_client)
+
+    def shown():
+        if "shown" not in ctx:  # the lookup tile is minimized: use the open ticker without drawing it
+            ctx["shown"] = _current(data_client)
+        return ctx["shown"]
+
+    def checklist():
+        if shown():
+            _render_checklist(*shown()[:2])
+        else:
+            _waiting("Entry checklist", "The 4 buy checks for the ticker you look up appear here.")
+
+    def planner():
+        if shown():
+            whatif_view.render(data_client, *shown())
+        else:
+            _waiting("What-if planner", "Look up a ticker to try sell and buy plans in dollars.")
+
+    tiles.board("lookup", [
+        Tile("lookup", "Ticker lookup", lookup, "L", frame=True, first=True),  # feeds the checklist and planner
+        Tile("recent", "Recent lookups", _render_recent, "S"),
+        Tile("whatif", "What-if planner", planner, "L"),
+        Tile("checklist", "Entry checklist", checklist, "S"),
+        Tile("weekly", "This week's watchlist", watchlist_view.render),
+        Tile("movers", "Under-$10 movers", lambda: movers_view.render(data_client)),
+        Tile("top_pick", "Top-10 lists", top_view.render_picker),
+        Tile("top_list", "Top-10 list", top_view.render_open, show=bool(st.session_state.get("top_list"))),
+    ])
     _scroll_to_lookup()
+
+
+def _waiting(title: str, text: str):
+    with st.container(border=True):
+        st.markdown(_title(title) + f'<div class="tx-empty">{text}</div>', unsafe_allow_html=True)
+
+
+def _current(data_client):
+    """(symbol, assessment, extended-hours quote) for the open ticker, without drawing anything; None if none."""
+    symbol = st.session_state.get("lookup_symbol")
+    if not symbol or not SYMBOL_RE.match(symbol):
+        return None
+    payload, err = _lookup(data_client, symbol)
+    if err or not payload:
+        return None
+    ext = None
+    if market_session() != "regular":
+        ext = _ext_quote(data_client, symbol, pd.Timestamp.now(tz="UTC").strftime("%Y%m%d%H%M"))
+    return symbol, payload["a"], ext
 
 
 def _scroll_to_lookup():

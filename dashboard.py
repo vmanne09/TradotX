@@ -17,8 +17,10 @@ import reversal
 import simulator_view
 import ticker_view
 import theme
+import tiles
 import tips
 import uptrend
+from tiles import Tile
 
 from alpaca.data.historical import StockHistoricalDataClient
 from alpaca.data.requests import StockBarsRequest
@@ -117,6 +119,12 @@ session** 9:30 AM–4:00 PM, **after-hours** 4:00–8:00 PM and **overnight** 8:
 in the regular session, when most shares change hands and its rules were tested. Outside it, the Ticker Lookup
 shows the latest price, about 16 minutes late.
 
+**Make it your own**
+Every section is a widget. Click **Customize dashboard** in the sidebar, then drag a widget's **⠿⠿** grip to move
+it, drag its yellow corner to resize it, and **✕** to remove it; **Add widget** brings removed ones back and
+**Reset this tab** restores the original layout. Press **Done** (or Esc) when finished. The **▾** on any widget
+minimizes it. Layout changes are instant and don't reload any data; they're saved in this browser.
+
 **A simple daily routine**
 1. **Overview:** up or down today? Beating SPY?
 2. **Bot Logs:** anything paused or unusual?
@@ -139,6 +147,7 @@ with st.sidebar:
         st.rerun()
     with st.popover("New here? Quick guide", icon=":material/school:", width="stretch"):
         st.markdown(GUIDE_MD)
+    st.markdown(tiles.CSS + tiles.SIDEBAR_BUTTON, unsafe_allow_html=True)  # layout edits run in the browser
 
     def _kv(label, value, ok=True, tip=""):
         return (f'<div class="tx-kv"><span style="display:inline-flex;align-items:center">{label}'
@@ -166,6 +175,7 @@ with st.sidebar:
     st.markdown(f'<div class="tx-status" style="margin-top:14px"><span class="tx-live"></span>'
                 f'Last sync {datetime.now().strftime("%H:%M:%S")}</div>', unsafe_allow_html=True)
     st.iframe(tips.EDGE_JS, height=1)  # keeps info bubbles inside the window
+    st.iframe(tiles.SCRIPT, height=1)  # customizable dashboard grid
 
 
 # ---------------------------------------------------------
@@ -386,25 +396,30 @@ def _names(rows, key="symbol", n=4):
     return ", ".join(names) + (f" +{len(rows) - n}" if len(rows) > n else "")
 
 
-with tab_live:
+def _signals():
     # Signals at a glance; the buttons that place orders stay on the Action Desk, away from an auto-refreshing page.
-    with st.container(border=True):
-        sc = st.columns([1.3, 1.3, 1.3, 1.1], vertical_alignment="center")
-        sc[0].markdown(f'<div class="tx-kicker">Buy setups{tips.tip(SIGNALS_TIP, "l")}</div>'
-                       f'<div class="tx-sig" style="color:{theme.GAIN if entry_suggestions else theme.MUTED}">'
-                       f'{len(entry_suggestions)}<span>{_names(entry_suggestions) or "none right now"}</span></div>',
-                       unsafe_allow_html=True)
-        sc[1].markdown(f'<div class="tx-kicker">Sell signals</div>'
-                       f'<div class="tx-sig" style="color:{theme.LOSS if exit_suggestions else theme.MUTED}">'
-                       f'{len(exit_suggestions)}<span>{_names(exit_suggestions) or "none right now"}</span></div>',
-                       unsafe_allow_html=True)
-        sc[2].markdown(f'<div class="tx-kicker">Near misses</div>'
-                       f'<div class="tx-sig" style="color:{theme.WARN if near_misses else theme.MUTED}">'
-                       f'{len(near_misses)}<span>{_names(near_misses) or "none right now"}</span></div>',
-                       unsafe_allow_html=True)
-        sc[3].button("Action Desk", icon=":material/arrow_forward:", width="stretch", on_click=_goto_action,
-                     type="primary" if entry_suggestions or exit_suggestions else "secondary")
-    portfolio_view.render(TARGET_WATCHLIST)
+    sc = st.columns([1.3, 1.3, 1.3, 1.1], vertical_alignment="center")
+    sc[0].markdown(f'<div class="tx-kicker">Buy setups{tips.tip(SIGNALS_TIP, "l")}</div>'
+                   f'<div class="tx-sig" style="color:{theme.GAIN if entry_suggestions else theme.MUTED}">'
+                   f'{len(entry_suggestions)}<span>{_names(entry_suggestions) or "none right now"}</span></div>',
+                   unsafe_allow_html=True)
+    sc[1].markdown(f'<div class="tx-kicker">Sell signals</div>'
+                   f'<div class="tx-sig" style="color:{theme.LOSS if exit_suggestions else theme.MUTED}">'
+                   f'{len(exit_suggestions)}<span>{_names(exit_suggestions) or "none right now"}</span></div>',
+                   unsafe_allow_html=True)
+    sc[2].markdown(f'<div class="tx-kicker">Near misses</div>'
+                   f'<div class="tx-sig" style="color:{theme.WARN if near_misses else theme.MUTED}">'
+                   f'{len(near_misses)}<span>{_names(near_misses) or "none right now"}</span></div>',
+                   unsafe_allow_html=True)
+    # Inside the Overview's auto-refresh fragment, so a full rerun is needed for the tab jump to fire.
+    if sc[3].button("Action Desk", icon=":material/arrow_forward:", width="stretch",
+                    type="primary" if entry_suggestions or exit_suggestions else "secondary"):
+        _goto_action()
+        st.rerun()
+
+
+with tab_live:
+    portfolio_view.render(TARGET_WATCHLIST, lead=[Tile("signals", "Signals", _signals, frame=True)])
 
 # --- RESULTS: session simulator (what-if, no orders) ---
 with tab_results:
@@ -418,112 +433,117 @@ with tab_lookup:
 with tab_action:
     section_title("Action desk · manual signals", ACTION_TIP,
                   "Signals from the swing rules on your watchlist. Each button sends a real order to the paper account.")
-    col_entry, col_exit = st.columns(2, gap="medium")
 
-    with col_entry, st.container(border=True):
-        section_title(f"Entry setups ({len(entry_suggestions)})",
-                      "Watchlist stocks passing every swing entry rule right now. TP = take-profit, SL = stop-loss.")
-        if not entry_suggestions:
-            empty_state("No watchlist stock meets the entry rules right now (RSI band + volume + regime).")
-        else:
-            for s in entry_suggestions:
-                sym = s["symbol"]
-                plan = s["plan"]
-                regime_style = "bull-badge" if s["regime"] == "bull" else ("bear-badge" if s["regime"] == "bear" else "neutral-badge")
-                st.markdown(f"""
-                <div class="entry-card">
-                    <div style="display:flex; justify-content:space-between; align-items:center;">
-                        <span style="font-family:Orbitron,sans-serif; font-size:1.15rem; font-weight:700; letter-spacing:.06em; color:{theme.GAIN};">{sym}</span>
-                        <span class="{regime_style}">{s["regime"].upper()} REGIME</span>
+    def _entries():
+        with st.container(border=True):
+            section_title(f"Entry setups ({len(entry_suggestions)})",
+                          "Watchlist stocks passing every swing entry rule right now. TP = take-profit, SL = stop-loss.")
+            if not entry_suggestions:
+                empty_state("No watchlist stock meets the entry rules right now (RSI band + volume + regime).")
+            else:
+                for s in entry_suggestions:
+                    sym = s["symbol"]
+                    plan = s["plan"]
+                    regime_style = "bull-badge" if s["regime"] == "bull" else ("bear-badge" if s["regime"] == "bear" else "neutral-badge")
+                    st.markdown(f"""
+                    <div class="entry-card">
+                        <div style="display:flex; justify-content:space-between; align-items:center;">
+                            <span style="font-family:Orbitron,sans-serif; font-size:1.15rem; font-weight:700; letter-spacing:.06em; color:{theme.GAIN};">{sym}</span>
+                            <span class="{regime_style}">{s["regime"].upper()} REGIME</span>
+                        </div>
+                        <div style="margin-top:8px; font-size:0.88rem; color:{theme.TEXT}; font-family:'JetBrains Mono',monospace;">
+                            ${s["price"]:,.2f} &nbsp;·&nbsp; RSI {s["rsi"]:.1f} &nbsp;·&nbsp; RVOL {s["rvol"]:.2f}×
+                        </div>
+                        <div style="margin-top:6px; font-size:0.84rem; color:{theme.MUTED};">
+                            Bracket: buy <b style="color:{theme.TEXT}">{plan['qty']}</b> shares · TP <b style="color:{theme.GAIN}">${plan['take_profit']:,.2f}</b> · SL <b style="color:{theme.LOSS}">${plan['stop_loss']:,.2f}</b>
+                        </div>
                     </div>
-                    <div style="margin-top:8px; font-size:0.88rem; color:{theme.TEXT}; font-family:'JetBrains Mono',monospace;">
-                        ${s["price"]:,.2f} &nbsp;·&nbsp; RSI {s["rsi"]:.1f} &nbsp;·&nbsp; RVOL {s["rvol"]:.2f}×
-                    </div>
-                    <div style="margin-top:6px; font-size:0.84rem; color:{theme.MUTED};">
-                        Bracket: buy <b style="color:{theme.TEXT}">{plan['qty']}</b> shares · TP <b style="color:{theme.GAIN}">${plan['take_profit']:,.2f}</b> · SL <b style="color:{theme.LOSS}">${plan['stop_loss']:,.2f}</b>
-                    </div>
-                </div>
-                """, unsafe_allow_html=True)
+                    """, unsafe_allow_html=True)
 
-                btn_disabled = not engine.can_open_new_position(swing_position_count)
-                if st.button(
-                    f"Buy bracket: {plan['qty']} {sym} @ ~${s['price']:,.2f}",
-                    key=f"buy_btn_{sym}",
-                    icon=":material/bolt:",
-                    disabled=btn_disabled,
-                    width="stretch",
-                    type="primary",
-                    help=("Already holding the most stocks allowed (see Max positions in the sidebar)." if btn_disabled
-                          else "Buys in the paper account with two automatic sells attached: one at the profit "
-                               "target (TP), one at the stop-loss (SL)."),
-                ):
-                    try:
-                        order = trading_broker.submit_entry_order(sym, s["price"], s["atr"], account_info, market_clock)
-                        if order:
-                            database.log_trade_execution(order.id, sym, plan["qty"], s["price"], plan["take_profit"], plan["stop_loss"])
-                            st.success(f"Order transmitted for {sym}! ID: {order.id}")
-                            st.cache_data.clear()
-                            st.rerun()
-                        else:
-                            st.error(f"Order for {sym} blocked by compliance guard.")
-                    except Exception as e:
-                        st.error(f"Failed to place entry for {sym}: {e}")
-
-    with col_exit, st.container(border=True):
-        section_title(f"Exit signals ({len(exit_suggestions)})",
-                      "Open positions that hit a stop-loss or a momentum-exhaustion exit rule.")
-        if not exit_suggestions:
-            empty_state("No open position has hit a stop-loss or exit trigger.")
-        else:
-            for x in exit_suggestions:
-                sym = x["symbol"]
-                pnl_color = theme.GAIN if x["unrealized_pl"] >= 0 else theme.LOSS
-                st.markdown(f"""
-                <div class="exit-card">
-                    <div style="display:flex; justify-content:space-between; align-items:center;">
-                        <span style="font-family:Orbitron,sans-serif; font-size:1.15rem; font-weight:700; letter-spacing:.06em; color:{theme.LOSS};">{sym}</span>
-                        <span class="neutral-badge">{x["reason"]}</span>
-                    </div>
-                    <div style="margin-top:8px; font-size:0.88rem; color:{theme.TEXT}; font-family:'JetBrains Mono',monospace;">
-                        ${x["current_price"]:,.2f} &nbsp;·&nbsp; {x["qty"]:g} shares held
-                    </div>
-                    <div style="margin-top:6px; font-size:0.9rem; color:{pnl_color}; font-weight:600; font-family:'JetBrains Mono',monospace;">
-                        P&L {x["unrealized_pl"]:+,.2f} ({x["pl_pct"]:+.2f}%)
-                    </div>
-                </div>
-                """, unsafe_allow_html=True)
-
-                if x["pending"]:
-                    st.warning(f"An exit order is already pending for {sym}.")
-                else:
-                    if st.button(f"Close position ({x['qty']:g} {sym})", key=f"exit_btn_{sym}", icon=":material/close:",
-                                 width="stretch", help="Sells all your shares of this stock right away at the current price."):
+                    btn_disabled = not engine.can_open_new_position(swing_position_count)
+                    if st.button(
+                        f"Buy bracket: {plan['qty']} {sym} @ ~${s['price']:,.2f}",
+                        key=f"buy_btn_{sym}",
+                        icon=":material/bolt:",
+                        disabled=btn_disabled,
+                        width="stretch",
+                        type="primary",
+                        help=("Already holding the most stocks allowed (see Max positions in the sidebar)." if btn_disabled
+                              else "Buys in the paper account with two automatic sells attached: one at the profit "
+                                   "target (TP), one at the stop-loss (SL)."),
+                    ):
                         try:
-                            trading_broker.submit_exit_order(sym, x["signed_qty"], position_side=x["side"])
-                            st.success(f"Exit order sent for {sym}!")
-                            st.cache_data.clear()
-                            st.rerun()
+                            order = trading_broker.submit_entry_order(sym, s["price"], s["atr"], account_info, market_clock)
+                            if order:
+                                database.log_trade_execution(order.id, sym, plan["qty"], s["price"], plan["take_profit"], plan["stop_loss"])
+                                st.success(f"Order transmitted for {sym}! ID: {order.id}")
+                                st.cache_data.clear()
+                                st.rerun()
+                            else:
+                                st.error(f"Order for {sym} blocked by compliance guard.")
                         except Exception as e:
-                            st.error(f"Failed to submit exit for {sym}: {e}")
+                            st.error(f"Failed to place entry for {sym}: {e}")
 
-    st.write("")
-    with st.container(border=True):
-        section_title(f"Near misses ({len(near_misses)})", NEAR_TIP,
-                      "Watchlist stocks one check away from a buy setup. Click a ticker to open it in Ticker Lookup.")
-        if near_misses:
-            nm = pd.DataFrame([{"Ticker": r["symbol"], "Price": r["price"], "Missing": r["missing"],
-                                "Today": r["detail"], "Buy ≤": r["zone_high"], "Target": r["target"],
-                                "Stop": r["stop"], "R:R": r["rr"]} for r in near_misses])
-            price = "${:,.2f}"
-            st.dataframe(tips.sortable(nm, {"Price": price, "Buy ≤": price, "Target": price, "Stop": price,
-                                            "R:R": "{:.1f}"}, colors={"Missing": lambda v: theme.WARN})
-                         .map(lambda v: tips.TICKER_STYLE, subset=["Ticker"]),
-                         width="stretch", hide_index=True, **tips.ticker_link("near_table", nm["Ticker"]))
-        else:
-            empty_state("No watchlist stock is one check away from a buy right now.")
+    def _exits():
+        with st.container(border=True):
+            section_title(f"Exit signals ({len(exit_suggestions)})",
+                          "Open positions that hit a stop-loss or a momentum-exhaustion exit rule.")
+            if not exit_suggestions:
+                empty_state("No open position has hit a stop-loss or exit trigger.")
+            else:
+                for x in exit_suggestions:
+                    sym = x["symbol"]
+                    pnl_color = theme.GAIN if x["unrealized_pl"] >= 0 else theme.LOSS
+                    st.markdown(f"""
+                    <div class="exit-card">
+                        <div style="display:flex; justify-content:space-between; align-items:center;">
+                            <span style="font-family:Orbitron,sans-serif; font-size:1.15rem; font-weight:700; letter-spacing:.06em; color:{theme.LOSS};">{sym}</span>
+                            <span class="neutral-badge">{x["reason"]}</span>
+                        </div>
+                        <div style="margin-top:8px; font-size:0.88rem; color:{theme.TEXT}; font-family:'JetBrains Mono',monospace;">
+                            ${x["current_price"]:,.2f} &nbsp;·&nbsp; {x["qty"]:g} shares held
+                        </div>
+                        <div style="margin-top:6px; font-size:0.9rem; color:{pnl_color}; font-weight:600; font-family:'JetBrains Mono',monospace;">
+                            P&L {x["unrealized_pl"]:+,.2f} ({x["pl_pct"]:+.2f}%)
+                        </div>
+                    </div>
+                    """, unsafe_allow_html=True)
+
+                    if x["pending"]:
+                        st.warning(f"An exit order is already pending for {sym}.")
+                    else:
+                        if st.button(f"Close position ({x['qty']:g} {sym})", key=f"exit_btn_{sym}", icon=":material/close:",
+                                     width="stretch", help="Sells all your shares of this stock right away at the current price."):
+                            try:
+                                trading_broker.submit_exit_order(sym, x["signed_qty"], position_side=x["side"])
+                                st.success(f"Exit order sent for {sym}!")
+                                st.cache_data.clear()
+                                st.rerun()
+                            except Exception as e:
+                                st.error(f"Failed to submit exit for {sym}: {e}")
+
+    def _near():
+        with st.container(border=True):
+            section_title(f"Near misses ({len(near_misses)})", NEAR_TIP,
+                          "Watchlist stocks one check away from a buy setup. Click a ticker to open it in Ticker Lookup.")
+            if near_misses:
+                nm = pd.DataFrame([{"Ticker": r["symbol"], "Price": r["price"], "Missing": r["missing"],
+                                    "Today": r["detail"], "Buy ≤": r["zone_high"], "Target": r["target"],
+                                    "Stop": r["stop"], "R:R": r["rr"]} for r in near_misses])
+                price = "${:,.2f}"
+                st.dataframe(tips.sortable(nm, {"Price": price, "Buy ≤": price, "Target": price, "Stop": price,
+                                                "R:R": "{:.1f}"}, colors={"Missing": lambda v: theme.WARN})
+                             .map(lambda v: tips.TICKER_STYLE, subset=["Ticker"]),
+                             width="stretch", hide_index=True, **tips.ticker_link("near_table", nm["Ticker"]))
+            else:
+                empty_state("No watchlist stock is one check away from a buy right now.")
+
+    tiles.board("action", [Tile("entries", "Entry setups", _entries, "M"),
+                           Tile("exits", "Exit signals", _exits, "M"),
+                           Tile("near", "Near misses", _near)])
 
 # --- TAB 2: ACTIVE PORTFOLIO ---
-with tab_positions:
+def _holdings():
     with st.container(border=True):
         section_title(f"Active holdings ({len(pos_map)})", POSITIONS_TIP, "Live from the paper account.")
         if not pos_map:
@@ -552,9 +572,10 @@ with tab_positions:
                 "Return (%)": "{:+.2f}%"}, colors={"Unrealized P&L": tips.sign_color(theme.GAIN, theme.LOSS),
                                                   "Return (%)": tips.sign_color(theme.GAIN, theme.LOSS)}),
                 width="stretch", hide_index=True)
-    st.write("")
-    section_title("Paper account results", "How the account and each strategy did against simply holding SPY.")
-    results_view.render()
+
+
+with tab_positions:
+    tiles.board("positions", [Tile("holdings", "Active holdings", _holdings)] + results_view.tiles())
 
 # --- BOT LOGS ---
 def _mark_seen(up_to: int):
@@ -562,7 +583,7 @@ def _mark_seen(up_to: int):
     st.session_state["log_view"] = "All"
 
 
-with tab_logs:
+def _telemetry():
     with st.container(border=True):
         section_title("Bot telemetry", LOGS_TIP, "Latest 200 entries from the background bot, newest first.")
         try:
@@ -602,3 +623,7 @@ with tab_logs:
                 empty_state("No bot activity logged yet. Lines appear once the background bot is running.")
         except Exception as exc:
             st.warning(f"Could not load bot logs: {exc}")
+
+
+with tab_logs:
+    tiles.board("logs", [Tile("telemetry", "Bot telemetry", _telemetry)])

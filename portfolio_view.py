@@ -23,6 +23,8 @@ import config
 import database
 import market_hours
 import theme
+import tiles
+from tiles import Tile
 from scrub_chart import scrub_chart
 
 # ---- Palette (reference dark-mode palette; categorical slots in fixed order) ----
@@ -512,7 +514,8 @@ def _meter(label: str, used: float, limit: float, color: str, figure: str):
         </div>""", unsafe_allow_html=True)
 
 
-def render(watchlist):
+def render(watchlist, lead: list | None = None):
+    """Overview board; `lead` tiles (e.g. the signals strip) go first."""
     if config.BROKER != "alpaca":
         st.info("The overview uses Alpaca account and market data; it isn't available for Robinhood.")
         return
@@ -554,79 +557,82 @@ def render(watchlist):
             hist = pd.concat([hist, pd.DataFrame({"time": [pd.Timestamp.now(tz=ET)], "equity": [equity]})],
                              ignore_index=True)
 
-        # ---- 1. hero: scrub chart of account value ----
-        status = market_hours.label(market_session())
-        base = hist.attrs.get("base") if range_key == "1D" else None
-        base = base or (float(hist["equity"].iloc[0]) if len(hist) else equity)
-        scrub_chart(hist["equity"].tolist(), _point_labels(hist["time"], range_key), base,
-                    label=f"Portfolio value · {status}", period_label=PERIOD_LABEL[range_key],
-                    slots=SESSION_SLOTS_5MIN if range_key == "1D" else None,
-                    xs=_session_slots(hist["time"], range_key), live=is_open,
-                    empty="No account history for this range yet.")
-        rc, fc = st.columns([6, 4])
-        rc.segmented_control("Range", list(RANGES), default="1D", key="pv_range", label_visibility="collapsed")
-        fc.segmented_control("Auto-refresh", list(REFRESH), default="5s", key="pv_refresh",
-                             label_visibility="collapsed", help="How often account figures refresh")
-        st.markdown(f"<div class='tx-status'>{_bot_status()} · updated {datetime.now().strftime('%H:%M:%S')}"
-                    + (f" · refreshing every {run_every}s" if run_every else " · auto-refresh off")
-                    + (" (slowed while market is closed)" if run_every and run_every != REFRESH[refresh_key] else "")
-                    + "</div>", unsafe_allow_html=True)
+        # Every card below is a tile: the user can reorder, resize and minimize it (tiles.py).
+        def hero():
+            status = market_hours.label(market_session())
+            base = hist.attrs.get("base") if range_key == "1D" else None
+            base = base or (float(hist["equity"].iloc[0]) if len(hist) else equity)
+            scrub_chart(hist["equity"].tolist(), _point_labels(hist["time"], range_key), base,
+                        label=f"Portfolio value · {status}", period_label=PERIOD_LABEL[range_key],
+                        slots=SESSION_SLOTS_5MIN if range_key == "1D" else None,
+                        xs=_session_slots(hist["time"], range_key), live=is_open,
+                        empty="No account history for this range yet.")
+            rc, fc = st.columns([6, 4])
+            rc.segmented_control("Range", list(RANGES), default="1D", key="pv_range", label_visibility="collapsed")
+            fc.segmented_control("Auto-refresh", list(REFRESH), default="5s", key="pv_refresh",
+                                 label_visibility="collapsed", help="How often account figures refresh")
+            st.markdown(f"<div class='tx-status'>{_bot_status()} · updated {datetime.now().strftime('%H:%M:%S')}"
+                        + (f" · refreshing every {run_every}s" if run_every else " · auto-refresh off")
+                        + (" (slowed while market is closed)" if run_every and run_every != REFRESH[refresh_key]
+                           else "") + "</div>", unsafe_allow_html=True)
 
-        # ---- stat tiles ----
-        t = st.columns(4)
-        t[0].metric("Today", f"{today_pl:+,.2f}", f"{(today_pl / last_close * 100) if last_close else 0:+.2f}%",
-                    border=True, help="How much the account gained or lost since yesterday's close.")
-        t[1].metric("This week", f"{week_pl:+,.2f}", f"{(week_pl / week_start * 100) if week_start else 0:+.2f}%",
-                    border=True, help="Gain or loss since Monday. If the week hits its safety limits, the bot "
-                    "stops buying until next week (see Weekly risk governor).")
-        t[2].metric("Unrealized", f"{unrealized:+,.2f}", f"{len(positions)} open", delta_color="off", border=True,
-                    help="Gain or loss on stocks you still own, if you sold them at today's price. It isn't locked "
-                    "in until you sell.")
-        t[3].metric("Buying power", f"${float(account.get('buying_power') or cash):,.2f}",
-                    f"cash ${cash:,.0f}", delta_color="off", border=True,
-                    help="Cash available to buy more stocks right now.")
+        def stats():
+            t = st.columns(4)
+            t[0].metric("Today", f"{today_pl:+,.2f}", f"{(today_pl / last_close * 100) if last_close else 0:+.2f}%",
+                        border=True, help="How much the account gained or lost since yesterday's close.")
+            t[1].metric("This week", f"{week_pl:+,.2f}", f"{(week_pl / week_start * 100) if week_start else 0:+.2f}%",
+                        border=True, help="Gain or loss since Monday. If the week hits its safety limits, the bot "
+                        "stops buying until next week (see Weekly risk governor).")
+            t[2].metric("Unrealized", f"{unrealized:+,.2f}", f"{len(positions)} open", delta_color="off",
+                        border=True, help="Gain or loss on stocks you still own, if you sold them at today's price. "
+                        "It isn't locked in until you sell.")
+            t[3].metric("Buying power", f"${float(account.get('buying_power') or cash):,.2f}",
+                        f"cash ${cash:,.0f}", delta_color="off", border=True,
+                        help="Cash available to buy more stocks right now.")
 
-        # ---- 2. performance vs SPY | governor + allocation ----
-        left, right = st.columns([7, 3], gap="medium")
-        with left, st.container(border=True):
-            start = hist["time"].iloc[0] if len(hist) else pd.Timestamp.now(tz=ET) - timedelta(days=1)
-            bench = _benchmark(range_key, start.isoformat())
-            p_chg = (hist["equity"].iloc[-1] / hist["equity"].iloc[0] - 1) * 100 if len(hist) else 0
-            b_chg = (bench["close"].iloc[-1] / bench["close"].iloc[0] - 1) * 100 if len(bench) else 0
-            _card_title(f"Performance vs S&P 500 · {range_key}",
-                        f"Portfolio {p_chg:+.2f}% · SPY {b_chg:+.2f}% · both indexed to 0% at the start")
-            if len(hist) or len(bench):
-                st.altair_chart(performance_chart(hist, bench), width="stretch")
-            with st.expander("Data table"):
-                st.dataframe(hist.assign(time=hist["time"].dt.strftime("%Y-%m-%d %H:%M")).iloc[::-1],
-                             hide_index=True, width="stretch")
-        with right:
+        def performance():
+            with st.container(border=True):
+                start = hist["time"].iloc[0] if len(hist) else pd.Timestamp.now(tz=ET) - timedelta(days=1)
+                bench = _benchmark(range_key, start.isoformat())
+                p_chg = (hist["equity"].iloc[-1] / hist["equity"].iloc[0] - 1) * 100 if len(hist) else 0
+                b_chg = (bench["close"].iloc[-1] / bench["close"].iloc[0] - 1) * 100 if len(bench) else 0
+                _card_title(f"Performance vs S&P 500 · {range_key}",
+                            f"Portfolio {p_chg:+.2f}% · SPY {b_chg:+.2f}% · both indexed to 0% at the start")
+                if len(hist) or len(bench):
+                    st.altair_chart(performance_chart(hist, bench), width="stretch")
+                with st.expander("Data table"):
+                    st.dataframe(hist.assign(time=hist["time"].dt.strftime("%Y-%m-%d %H:%M")).iloc[::-1],
+                                 hide_index=True, width="stretch")
+
+        def governor():
             with st.container(border=True):
                 _card_title("Weekly risk governor", "New entries pause at either limit")
                 _meter("Profit lock", max(0.0, week_pl), target, GAIN, f"{max(0.0, week_pl):+,.2f} / +{target:,.0f}")
                 _meter("Drawdown brake", max(0.0, -week_pl), max_dd, LOSS,
                        f"{min(0.0, week_pl):+,.2f} / -{max_dd:,.0f}")
+
+        def allocation():
             with st.container(border=True):
                 invested = sum(abs(float(p.get("market_value") or 0)) for p in positions)
                 _card_title("Where the money is", f"{invested / equity * 100 if equity else 0:.0f}% invested · "
                                                   f"{len(positions)} positions")
                 st.markdown(allocation_html(cash, positions), unsafe_allow_html=True)
 
-        # ---- 3. positions ----
-        with st.container(border=True):
-            momentum_syms = set(_momentum_rows("status IN ('pending','open')").get("symbol", pd.Series()).tolist())
-            import uptrend
-            uptrend_syms = uptrend.owned_symbols()
-            import probes
-            recent = (pd.Timestamp.now(tz=ET) - pd.Timedelta(days=30)).date().isoformat()
-            probe_syms = {r["symbol"] for r in probes.rows("entry_date >= ?", (recent,))}  # probes held now
-            import reversal
-            reversal_syms = reversal.owned_symbols()
-            _card_title("Open positions · live P&L", "Green = gain, red = loss; values are signed")
-            if not positions:
-                st.markdown("<div class='tx-empty'>No open positions yet. Bars appear here as soon as the bot buys."
-                            "</div>", unsafe_allow_html=True)
-            else:
+        def open_positions():
+            with st.container(border=True):
+                momentum_syms = set(_momentum_rows("status IN ('pending','open')").get("symbol", pd.Series()).tolist())
+                import uptrend
+                uptrend_syms = uptrend.owned_symbols()
+                import probes
+                recent = (pd.Timestamp.now(tz=ET) - pd.Timedelta(days=30)).date().isoformat()
+                probe_syms = {r["symbol"] for r in probes.rows("entry_date >= ?", (recent,))}  # probes held now
+                import reversal
+                reversal_syms = reversal.owned_symbols()
+                _card_title("Open positions · live P&L", "Green = gain, red = loss; values are signed")
+                if not positions:
+                    st.markdown("<div class='tx-empty'>No open positions yet. Bars appear here as soon as the bot "
+                                "buys.</div>", unsafe_allow_html=True)
+                    return
                 pos_df = pd.DataFrame([{
                     "Symbol": p["symbol"],
                     "Strategy": ("Crypto" if p.get("asset_class") == "crypto"
@@ -648,61 +654,62 @@ def render(watchlist):
                         "Unrealized P&L": "{:+,.2f}", "Return %": "{:+.2f}%", "Today %": "{:+.2f}%"}),
                         hide_index=True, width="stretch")
 
-        # ---- stock / crypto chart, same style ----
-        with st.container(border=True):
-            gainers_df = _top_gainers(equity)
-            crypto_pairs = _crypto_pairs() if config.CRYPTO_ENABLED else []
-            held = [p["symbol"].replace("USD", "/USD") if p.get("asset_class") == "crypto" else p["symbol"]
-                    for p in positions]
-            options = list(dict.fromkeys(held + gainers_df.get("Symbol", pd.Series(dtype=str)).tolist()
-                                         + ["SPY"] + crypto_pairs[:3] + list(watchlist) + crypto_pairs[3:]))
-            sc, _ = st.columns([3, 7])
-            symbol = sc.selectbox("Symbol", options, key="pv_symbol", label_visibility="collapsed",
-                                  help="Positions, today's top gainers, SPY, major crypto, the watchlist, "
-                                       "then all crypto pairs")
-            if "/" in symbol:  # crypto trades 24/7: rolling windows, always live
-                times, closes, s_base = _crypto_series(symbol, range_key)
-                if len(closes):
-                    labels = (times.dt.strftime("%a %I:%M %p").tolist() if range_key in ("1D", "1W")
-                              else _point_labels(times, range_key))
+        crypto_pairs = _crypto_pairs() if config.CRYPTO_ENABLED else []
+
+        def price_chart():
+            with st.container(border=True):
+                gainers_df = _top_gainers(equity)
+                held = [p["symbol"].replace("USD", "/USD") if p.get("asset_class") == "crypto" else p["symbol"]
+                        for p in positions]
+                options = list(dict.fromkeys(held + gainers_df.get("Symbol", pd.Series(dtype=str)).tolist()
+                                             + ["SPY"] + crypto_pairs[:3] + list(watchlist) + crypto_pairs[3:]))
+                sc, _ = st.columns([3, 7])
+                symbol = sc.selectbox("Symbol", options, key="pv_symbol", label_visibility="collapsed",
+                                      help="Positions, today's top gainers, SPY, major crypto, the watchlist, "
+                                           "then all crypto pairs")
+                if "/" in symbol:  # crypto trades 24/7: rolling windows, always live
+                    times, closes, s_base = _crypto_series(symbol, range_key)
+                    if len(closes):
+                        labels = (times.dt.strftime("%a %I:%M %p").tolist() if range_key in ("1D", "1W")
+                                  else _point_labels(times, range_key))
+                    else:
+                        labels = []
+                    scrub_chart(closes, labels, s_base, label=f"{symbol} · crypto, 24/7",
+                                period_label="Past 24 hours" if range_key == "1D" else PERIOD_LABEL[range_key],
+                                live=True, value_size=30, height=220, bg=theme.SURFACE,
+                                empty=f"No {range_key} price data for {symbol}.")
                 else:
-                    labels = []
-                scrub_chart(closes, labels, s_base, label=f"{symbol} · crypto, 24/7",
-                            period_label="Past 24 hours" if range_key == "1D" else PERIOD_LABEL[range_key],
-                            live=True, value_size=30, height=220, bg=theme.SURFACE,
-                            empty=f"No {range_key} price data for {symbol}.")
-            else:
-                times, closes, s_base = _stock_series(symbol, range_key)
-                scrub_chart(closes, _point_labels(times, range_key) if len(closes) else [], s_base,
-                            label=symbol, period_label=PERIOD_LABEL[range_key],
-                            slots=SESSION_SLOTS_5MIN if range_key == "1D" else None,
-                            xs=_session_slots(times, range_key), live=is_open, value_size=30, height=220,
-                            bg=theme.SURFACE, empty=f"No {range_key} price data for {symbol}.")
+                    times, closes, s_base = _stock_series(symbol, range_key)
+                    scrub_chart(closes, _point_labels(times, range_key) if len(closes) else [], s_base,
+                                label=symbol, period_label=PERIOD_LABEL[range_key],
+                                slots=SESSION_SLOTS_5MIN if range_key == "1D" else None,
+                                xs=_session_slots(times, range_key), live=is_open, value_size=30, height=220,
+                                bg=theme.SURFACE, empty=f"No {range_key} price data for {symbol}.")
 
-        # ---- 4. market pulse ----
-        g, h = st.columns([4, 6], gap="medium")
-        with g, st.container(border=True):
-            gainers = _top_gainers(equity)
-            _card_title("Top gainers · full-market scan",
-                        "Common stocks passing the momentum filters (price, gap, liquidity)")
-            if gainers.empty:
-                st.markdown("<div class='tx-empty'>No stocks pass the filters right now.</div>", unsafe_allow_html=True)
-            else:
-                st.altair_chart(gainers_chart(gainers), width="stretch")
-        with h, st.container(border=True):
-            moves = _watchlist_moves(tuple(watchlist))
-            if moves.empty:
-                _card_title("Swing watchlist · day change")
-                st.markdown("<div class='tx-empty'>Watchlist quotes unavailable.</div>", unsafe_allow_html=True)
-            else:
-                up = int((moves["Change %"] > 0).sum())
-                _card_title("Swing watchlist · day change", f"{up} up · {len(moves) - up} down")
-                st.altair_chart(heatmap_chart(moves), width="stretch")
+        def gainers_card():
+            with st.container(border=True):
+                gainers = _top_gainers(equity)
+                _card_title("Top gainers · full-market scan",
+                            "Common stocks passing the momentum filters (price, gap, liquidity)")
+                if gainers.empty:
+                    st.markdown("<div class='tx-empty'>No stocks pass the filters right now.</div>",
+                                unsafe_allow_html=True)
+                else:
+                    st.altair_chart(gainers_chart(gainers), width="stretch")
 
-        # ---- crypto: market heatmap + bot trades ----
-        if config.CRYPTO_ENABLED:
-            cm, ct = st.columns([5, 5], gap="medium")
-            with cm, st.container(border=True):
+        def watch_heat():
+            with st.container(border=True):
+                moves = _watchlist_moves(tuple(watchlist))
+                if moves.empty:
+                    _card_title("Swing watchlist · day change")
+                    st.markdown("<div class='tx-empty'>Watchlist quotes unavailable.</div>", unsafe_allow_html=True)
+                else:
+                    up = int((moves["Change %"] > 0).sum())
+                    _card_title("Swing watchlist · day change", f"{up} up · {len(moves) - up} down")
+                    st.altair_chart(heatmap_chart(moves), width="stretch")
+
+        def crypto_heat():
+            with st.container(border=True):
                 cmoves = _crypto_moves(tuple(crypto_pairs))
                 if cmoves.empty:
                     _card_title("Crypto · 24h change")
@@ -711,7 +718,9 @@ def render(watchlist):
                     up = int((cmoves["Change %"] > 0).sum())
                     _card_title("Crypto · 24h change", f"{up} up · {len(cmoves) - up} down · trades 24/7")
                     st.altair_chart(heatmap_chart(cmoves, columns=6), width="stretch")
-            with ct, st.container(border=True):
+
+        def crypto_trades():
+            with st.container(border=True):
                 since = (pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=2)).timestamp()
                 rows = _crypto_rows("status='open' OR opened_at>=? ORDER BY opened_at DESC", (since,))
                 realized = float(rows.loc[rows["status"] == "closed", "realized_pl"].sum()) if not rows.empty else 0.0
@@ -719,29 +728,45 @@ def render(watchlist):
                 if rows.empty:
                     st.markdown("<div class='tx-empty'>No crypto trades yet. The bot buys pairs that are up on the "
                                 "day and breaking their 4h high on rising volume.</div>", unsafe_allow_html=True)
-                else:
-                    view = rows.assign(opened=pd.to_datetime(rows["opened_at"], unit="s", utc=True)
-                                       .dt.tz_convert(ET).dt.strftime("%a %H:%M"))
-                    st.dataframe(view[["pair", "status", "opened", "entry_price", "stop_price", "peak_price",
-                                       "exit_price", "exit_reason", "realized_pl", "ack_ms"]].rename(columns={
-                        "entry_price": "entry", "stop_price": "stop", "peak_price": "peak", "exit_price": "exit",
-                        "exit_reason": "reason", "realized_pl": "P&L", "ack_ms": "ack ms"}),
-                        hide_index=True, width="stretch")
+                    return
+                view = rows.assign(opened=pd.to_datetime(rows["opened_at"], unit="s", utc=True)
+                                   .dt.tz_convert(ET).dt.strftime("%a %H:%M"))
+                st.dataframe(view[["pair", "status", "opened", "entry_price", "stop_price", "peak_price",
+                                   "exit_price", "exit_reason", "realized_pl", "ack_ms"]].rename(columns={
+                    "entry_price": "entry", "stop_price": "stop", "peak_price": "peak", "exit_price": "exit",
+                    "exit_reason": "reason", "realized_pl": "P&L", "ack_ms": "ack ms"}),
+                    hide_index=True, width="stretch")
 
-        # ---- 5. momentum trades ----
-        today = pd.Timestamp.now(tz=ET).date().isoformat()
-        mom = _momentum_rows("trade_date=? ORDER BY submitted_at", (today,))
-        with st.container(border=True):
-            _card_title("Momentum trades today", "Execution latency per order")
-            if mom.empty:
-                st.markdown("<div class='tx-empty'>No momentum trades yet today. Entries run 09:32-11:00 ET.</div>",
-                            unsafe_allow_html=True)
-            else:
+        def momentum_trades():
+            today = pd.Timestamp.now(tz=ET).date().isoformat()
+            mom = _momentum_rows("trade_date=? ORDER BY submitted_at", (today,))
+            with st.container(border=True):
+                _card_title("Momentum trades today", "Execution latency per order")
+                if mom.empty:
+                    st.markdown("<div class='tx-empty'>No momentum trades yet today. Entries run 09:32-11:00 ET."
+                                "</div>", unsafe_allow_html=True)
+                    return
                 mom["slippage %"] = (mom["fill_price"] / mom["decision_price"] - 1) * 100
                 st.dataframe(mom[["symbol", "status", "qty", "decision_price", "limit_price", "fill_price",
                                   "slippage %", "quote_age_ms", "ack_ms", "breakeven_set"]].rename(columns={
                     "decision_price": "decided at", "limit_price": "limit", "fill_price": "filled at",
                     "quote_age_ms": "quote age ms", "ack_ms": "order ack ms", "breakeven_set": "stop at breakeven"}),
                     hide_index=True, width="stretch")
+
+        crypto = bool(config.CRYPTO_ENABLED)
+        tiles.board("overview", list(lead or []) + [
+            Tile("hero", "Portfolio value", hero, frame=True),
+            Tile("stats", "Today · week · unrealized · buying power", stats),
+            Tile("performance", "Performance vs S&P 500", performance, "L"),
+            Tile("governor", "Weekly risk governor", governor, "S"),
+            Tile("allocation", "Where the money is", allocation, "S"),
+            Tile("positions", "Open positions · live P&L", open_positions, "L"),
+            Tile("chart", "Price chart", price_chart),
+            Tile("gainers", "Top gainers", gainers_card, "M"),
+            Tile("watch_heat", "Swing watchlist · day change", watch_heat, "M"),
+            Tile("crypto_heat", "Crypto · 24h change", crypto_heat, "M", show=crypto),
+            Tile("crypto_trades", "Crypto bot · trades", crypto_trades, "M", show=crypto),
+            Tile("momentum", "Momentum trades today", momentum_trades),
+        ])
 
     live()

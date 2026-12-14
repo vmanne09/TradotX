@@ -195,16 +195,19 @@ def _uptrend_section(positions: dict):
             hide_index=True, width="stretch")
 
 
-def render():
+def tiles() -> list:
+    """Account vs SPY, the strategy scorecard and Steady Uptrend picks, as tiles for the Positions board."""
+    from tiles import Tile
     if config.BROKER != "alpaca":
-        st.info("Results use Alpaca account data; they aren't available for Robinhood.")
-        return
+        return [Tile("results", "Paper account results",
+                     lambda: st.info("Results use Alpaca account data; they aren't available for Robinhood."),
+                     frame=True)]
     st.markdown(CSS, unsafe_allow_html=True)
     try:
         orders = _filled_orders()
     except Exception as exc:
-        st.error(f"Could not load orders from Alpaca: {exc}")
-        return
+        return [Tile("results", "Paper account results",
+                     lambda: st.error(f"Could not load orders from Alpaca: {exc}"), frame=True)]
     month_back = pd.Timestamp.now(tz=ET) - pd.Timedelta(days=40)
     first = min(orders["time"].min(), month_back) if len(orders) else month_back  # covers the chart window
     spy = _spy_daily((first - pd.Timedelta(days=7)).strftime("%Y-%m-%d"))
@@ -213,7 +216,6 @@ def render():
     trips = results.label(results.round_trips(orders), uptrend.rows(), _momentum_rows(), probes.rows(),
                           reversal.rows())
     trips = results.add_spy(trips, pd.Series(spy.values, index=spy.index.date))
-
-    _account_vs_spy(orders, spy)
-    _scorecard(trips)
-    _uptrend_section(_positions())
+    return [Tile("vs_spy", "Account vs S&P 500", lambda: _account_vs_spy(orders, spy)),
+            Tile("scorecard", "Scorecard by strategy", lambda: _scorecard(trips)),
+            Tile("uptrend", "Steady Uptrend · bot picks", lambda: _uptrend_section(_positions()))]

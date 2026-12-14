@@ -13,7 +13,9 @@ import research_view
 import reversal_view
 import results_view
 import session_sim
+import tiles
 import tips
+from tiles import Tile
 
 ET = pv.ET
 
@@ -95,20 +97,27 @@ def _render_summary(card: pd.DataFrame):
 
 def render():
     st.markdown(results_view.CSS, unsafe_allow_html=True)
-    probe_view.render()  # live paper probes first: today's progress is the actionable part
-    reversal_view.render()
-    _render_sim()
-    research_view.render()
-
-
-def _render_sim():
     day_rows, all_trades = session_sim.days(), session_sim.trades()
+    tiles.board("results", [
+        Tile("probes", "Probe trades · live paper", probe_view.render),  # today's progress: the actionable part
+        Tile("reversal", "Q1 paper test · short-term reversal", reversal_view.render),
+        Tile("sim_day", "Session simulator · one day", lambda: _sim_day(day_rows, all_trades)),
+        Tile("sim_days", "Session simulator · recent days", lambda: _sim_days(day_rows, all_trades),
+             show=not day_rows.empty),
+        Tile("research", "Research queue", research_view.render),
+    ])
+
+
+def _sim_note() -> str:
     per_trade = config.SIM_EQUITY * config.MOMENTUM_BUDGET_FRACTION
-    note = (f"What-if only: no orders, no paper money. After each close the bot replays the day's real 1-minute "
+    return (f"What-if only: no orders, no paper money. After each close the bot replays the day's real 1-minute "
             f"bars through the momentum rules in four separate sessions, each with a simulated "
             f"${config.SIM_EQUITY:,.0f} account, about ${per_trade:,.0f} per trade, whole shares, costs included, "
             f"everything sold by {config.MOMENTUM_FLATTEN_AT} ET.")
 
+
+def _sim_day(day_rows, all_trades):
+    note = _sim_note()
     if day_rows.empty:
         with st.container(border=True):
             pv._card_title("Session simulator", note)
@@ -149,6 +158,9 @@ def _render_sim():
                                "P&L $": "{:+,.2f}", "Return %": "{:+.2f}"}),
                 hide_index=True, width="stretch")
 
+
+def _sim_days(day_rows, all_trades):
+    labels = {d: pd.Timestamp(d).strftime("%a %b %d, %Y") for d in day_rows["day"]}
     with st.container(border=True):
         first, last = labels[day_rows["day"].iloc[0]], labels[day_rows["day"].iloc[-1]]
         pv._card_title(f"Last {len(day_rows)} trading days",
